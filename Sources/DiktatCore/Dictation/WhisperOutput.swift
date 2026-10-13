@@ -1,6 +1,6 @@
 import Foundation
 
-/// Post-processing of `whisper-cli` stdout. Pure, so it can be tested without a model.
+/// Post-processing of whisper.cpp text (from the embedded engine or `whisper-cli` stdout). Pure, so it can be tested without a model.
 enum WhisperOutput {
     /// Drops `[BLANK_AUDIO]` / `(music)` style lines, joins the rest into one line, and blanks known hallucinations.
     static func clean(_ output: String) -> String {

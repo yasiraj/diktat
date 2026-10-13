@@ -29,12 +29,11 @@ Hold <kbd>⌃ Control</kbd>, speak, let go. Clean text appears wherever your cur
 
 ## Requirements
 - Apple Silicon Mac, macOS 26+
-- Xcode Command Line Tools (`xcode-select --install`)
-- [Homebrew](https://brew.sh)
+- Xcode Command Line Tools (`xcode-select --install`) to build. No Homebrew: whisper.cpp is linked into the app.
+- Speech models (about 370 MB, downloaded once, see below)
 
 ## Install
 ```bash
-brew install whisper-cpp
 mkdir -p ~/Library/Application\ Support/Diktat
 curl -L -o ~/Library/Application\ Support/Diktat/ggml-small-q5_1.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
@@ -43,13 +42,15 @@ curl -L -o ~/Library/Application\ Support/Diktat/ggml-nb-whisper-small-q5_0.bin 
 ./build-app.sh            # builds build/Diktat.app and copies it to ~/Desktop
 open ~/Desktop/Diktat.app
 ```
+The first build downloads the whisper.cpp framework (pinned by URL and checksum in `Package.swift`), so it needs network access.
 Then allow **Microphone** and **Accessibility** (System Settings → Privacy & Security).
 The app is ad-hoc signed with a fixed identity, so the permissions survive rebuilds.
+`OUT_DIR=/some/dir ./build-app.sh` builds `/some/dir/Diktat.app` and leaves `~/Desktop` alone.
 
 ## How it works
 1. **Hotkey** – a global `flagsChanged` monitor feeds `HotkeyStateMachine` (hold = push-to-talk, double-tap within 0.35 s = hands-free, tap = stop, Esc = cancel), using the events' own timestamps; the mic opens on the first press so no words are clipped. Polling the hardware key state means a lost key-up can never leave the mic on.
 2. **Context** – `AXFocusedUIElement` → value, selected range, ~800 chars before / 200 after the cursor.
-3. **Speech-to-text** – a `SpeechEngine` (today: 16 kHz mono WAV → `whisper-cli`), prompted with your dictionary + the text before the cursor.
+3. **Speech-to-text** – a `SpeechEngine`: whisper.cpp linked into the app, with one model context per language family, loaded at launch (and on a language change) and kept warm, so a dictation takes ~0.5 s for a 3-second clip after the first load. It is prompted with your dictionary + the text before the cursor. If the model can't load and `whisper-cli` is installed, that is used instead.
 4. **Cleanup** – `RuleCleaner` (deterministic, ~0.2 ms).
 5. **Insert** – save clipboard → paste with a synthetic ⌘V → restore clipboard (all types, after a second).
 
@@ -60,11 +61,11 @@ The app is ad-hoc signed with a fixed identity, so the permissions survive rebui
 | `Sources/DiktatCore/App/` | `AppDelegate` (menu bar, hotkey monitors, wiring), paths, logging, hotkey options, dictionary file |
 | `Sources/DiktatCore/Dictation/DictationController.swift` | One dictation: record → transcribe → clean → insert, with an explicit state/error model |
 | `Sources/DiktatCore/Dictation/HotkeyStateMachine.swift` | Push-to-talk / double-tap hands-free gestures (pure, tested) |
-| `Sources/DiktatCore/Dictation/SpeechEngine.swift` · `WhisperCLIEngine.swift` · `WhisperOutput.swift` | Speech-engine protocol, the `whisper-cli` implementation, and its output post-processing |
+| `Sources/DiktatCore/Dictation/SpeechEngine.swift` · `WhisperEmbeddedEngine.swift` · `WhisperCLIEngine.swift` · `WhisperOutput.swift` | Speech-engine protocol and the engine choice (`makeDefault`, fallback), the in-process whisper.cpp engine, the `whisper-cli` fallback, and output post-processing |
 | `Sources/DiktatCore/Dictation/RuleCleaner.swift` · `Cleaner.swift` | Rule-based cleanup, optional Apple Intelligence pass |
 | `Sources/DiktatCore/Dictation/Recorder.swift` · `Context.swift` · `Inserter.swift` · `HistoryStore.swift` | Audio, AX context, paste, history file |
 | `Sources/DiktatCore/UI/` | Floating bar (`Pill`), main window screens, theme and logo |
-| `Tests/DiktatTests/` | Swift Testing suites (no whisper, models, mic or Accessibility needed) |
+| `Tests/DiktatTests/` | Swift Testing suites. Nothing needs a mic or Accessibility; the tests that need a speech model are skipped when it isn't installed (as on CI) |
 | `design/` | Logo, concept board, screenshots |
 
 To add another speech engine, conform to `SpeechEngine` and return it from `SpeechEngines.makeDefault()`.
@@ -80,9 +81,16 @@ Tests use [Swift Testing](https://developer.apple.com/documentation/testing). Wi
 With only the Command Line Tools, plain `swift test` can't find `Testing.framework` (and silently runs nothing), so use
 `scripts/test.sh`, which adds the framework paths for you.
 
+Notes on the speech engine:
+- whisper.cpp is the prebuilt **v1.9.5** xcframework (release `b5454`), a `binaryTarget` in `Package.swift` with its checksum pinned. To upgrade, change the URL and checksum together, then run the tests.
+- `WhisperEmbeddedEngine` is an actor. A `whisper_context` is not thread-safe, so every call goes through it. Contexts are never freed while the app runs.
+- The model-backed tests read `~/Library/Application Support/Diktat/` and never write there. They synthesize speech with `say`, so they need macOS.
+- Measured on an M-series Mac, `ggml-small-q5_1` for a 3-second clip: first call after launch ~0.5 s (the load is done at launch), warm ~0.5 s. Without prewarm, the first call adds ~1 s for the load.
+- Each build of `build-app.sh` runs `swift build -c release` and re-signs the bundle. Use `OUT_DIR` to build somewhere other than `build/` and `~/Desktop`.
+
 Logs go to the unified log: `log stream --predicate 'subsystem == "local.diktat"'` (dictated text is redacted as `<private>`).
 Debug builds can render UI screenshots: launch with `DIKTAT_UI_SNAPSHOT_DIR=/some/dir` and post the distributed
 notification `local.diktat.snapshot`.
 
 ## Privacy
-No network calls. Audio is written to a temp file for whisper.cpp and deleted right after; history and dictionary live in `~/Library/Application Support/Diktat/`.
+No network calls. Audio stays in memory while whisper.cpp transcribes it. Only the `whisper-cli` fallback writes a temp WAV, deleted right after; history and dictionary live in `~/Library/Application Support/Diktat/`.
