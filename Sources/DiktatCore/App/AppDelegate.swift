@@ -210,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer { self.busy = false; self.finishProcessing() }
             do {
                 let started = Date()
-                let raw = try await Transcriber.transcribe(samples: samples, language: lang, prompt: prompt)
+                let raw = try await SpeechEngines.makeDefault().transcribe(samples: samples, language: lang, prompt: prompt)
                 dlog("transcript (\(lang)): \(raw)")
                 guard !raw.isEmpty else { self.model.pill = .idle; return }
                 let asrTime = Date().timeIntervalSince(started)

@@ -98,7 +98,8 @@ final class Recorder {
         u32(UInt32(sampleRate)); u32(UInt32(sampleRate * 2)); u16(2); u16(16)
         data.append("data".data(using: .ascii)!); u32(byteCount)
         var pcm = [Int16](repeating: 0, count: s.count)
-        for i in s.indices { pcm[i] = Int16(max(-1, min(1, s[i])) * 32767) }
+        // NaN would otherwise clamp to full scale (an audible click); treat it as silence.
+        for i in s.indices { pcm[i] = s[i].isNaN ? 0 : Int16(max(-1, min(1, s[i])) * 32767) }
         pcm.withUnsafeBufferPointer { data.append(Data(buffer: $0)) }
         try data.write(to: url)
     }
