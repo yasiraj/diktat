@@ -1,9 +1,10 @@
 import SwiftUI
 import AppKit
 
-/// Where the floating bar rests. Like Willow Voice: four corners, top & bottom center, and the middle of each side.
+/// Where the floating bar rests. Like Willow Voice: four corners, bottom center, and the middle of each side.
+/// The bar always hugs the screen edge it's on (flush, flat side against the edge).
 enum BarSlot: String, CaseIterable, Identifiable {
-    case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
+    case topLeft, topRight, left, right, bottomLeft, bottom, bottomRight
     var id: String { rawValue }
 
     enum Column { case left, center, right }
@@ -12,13 +13,13 @@ enum BarSlot: String, CaseIterable, Identifiable {
     var column: Column {
         switch self {
         case .topLeft, .left, .bottomLeft: .left
-        case .top, .bottom: .center
+        case .bottom: .center
         case .topRight, .right, .bottomRight: .right
         }
     }
     var row: Row {
         switch self {
-        case .topLeft, .top, .topRight: .top
+        case .topLeft, .topRight: .top
         case .left, .right: .middle
         case .bottomLeft, .bottom, .bottomRight: .bottom
         }
@@ -26,7 +27,6 @@ enum BarSlot: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .topLeft: "Top left"
-        case .top: "Top center"
         case .topRight: "Top right"
         case .left: "Left side"
         case .right: "Right side"
@@ -45,6 +45,18 @@ enum BarSlot: String, CaseIterable, Identifiable {
         UnitPoint(x: column == .left ? 0 : column == .right ? 1 : 0.5,
                   y: row == .top ? 0 : row == .bottom ? 1 : 0.5)
     }
+    /// The side(s) of the bar that sit flat against the screen edge.
+    var flatEdges: Edge.Set {
+        switch column {
+        case .left: .leading
+        case .right: .trailing
+        case .center: .bottom
+        }
+    }
+
+    /// On a side the resting tab stands upright; at the bottom it lies flat.
+    var idleSize: CGSize { column == .center ? CGSize(width: 40, height: 7) : CGSize(width: 7, height: 40) }
+
     var insets: EdgeInsets {
         let p = PillController.pad
         return EdgeInsets(top: row == .top ? p : 0, leading: column == .left ? p : 0,
@@ -60,8 +72,8 @@ final class PillController {
     nonisolated static let size = NSSize(width: 360, height: 96)
     /// Space between the bar and the panel edge it's aligned to.
     nonisolated static let pad: CGFloat = 10
-    /// Space between the bar and the screen edge.
-    nonisolated static let edgeGap: CGFloat = 14
+    /// Corner slots sit this far from the top/bottom edge (they hug the side edge).
+    nonisolated static let cornerGap: CGFloat = 14
 
     let panel: NSPanel
     private let size = PillController.size
@@ -110,18 +122,20 @@ final class PillController {
 
     // MARK: Geometry
 
-    /// Panel origin that puts the bar `edgeGap` from the screen edges for `slot`.
+    /// Panel origin that puts the bar flush against the screen edge for `slot` (the panel's transparent
+    /// padding hangs off the screen).
     static func origin(for slot: BarSlot, in vf: NSRect) -> NSPoint {
-        let s = size, inset = edgeGap - pad
+        let s = size
         let x: CGFloat = switch slot.column {
-        case .left: vf.minX + inset
+        case .left: vf.minX - pad
         case .center: vf.midX - s.width / 2
-        case .right: vf.maxX - inset - s.width
+        case .right: vf.maxX + pad - s.width
         }
+        let vGap: CGFloat = slot.column == .center ? 0 : cornerGap
         let y: CGFloat = switch slot.row {
-        case .bottom: vf.minY + inset
+        case .bottom: vf.minY + vGap - pad
         case .middle: vf.midY - s.height / 2
-        case .top: vf.maxY - inset - s.height
+        case .top: vf.maxY - vGap + pad - s.height
         }
         return NSPoint(x: x, y: y)
     }
@@ -166,9 +180,10 @@ final class PillController {
             return
         }
         // Small target to enter (around the thin line), generous area to stay in (the expanded capsule).
+        let idle = model.barSlot.idleSize
         let zone = model.barHovered
-            ? barRect(NSSize(width: 260, height: 34)).insetBy(dx: 0, dy: -12)
-            : barRect(NSSize(width: 90, height: 14)).insetBy(dx: 0, dy: -8)
+            ? barRect(NSSize(width: 260, height: 34)).insetBy(dx: -4, dy: -12)
+            : barRect(NSSize(width: max(idle.width, 14) + 30, height: max(idle.height, 14) + 30))
         let inside = zone.contains(p)
         if inside != model.barHovered { setHovered(inside) }
     }
@@ -292,11 +307,13 @@ final class SlotOverlayWindow: NSWindow {
     let targetScreen: NSScreen
     private let canvas: SlotCanvas
 
-    static let ghostSize = NSSize(width: 118, height: 30)
+    static func ghostSize(for slot: BarSlot) -> NSSize {
+        slot.column == .center ? NSSize(width: 118, height: 30) : NSSize(width: 30, height: 84)
+    }
 
     static func ghostRect(for slot: BarSlot, in vf: NSRect) -> NSRect {
         let panel = NSRect(origin: PillController.origin(for: slot, in: vf), size: PillController.size)
-        return PillController.barRect(ghostSize, slot: slot, panelFrame: panel)
+        return PillController.barRect(ghostSize(for: slot), slot: slot, panelFrame: panel)
     }
 
     init(screen: NSScreen) {
@@ -334,8 +351,15 @@ final class SlotCanvas: NSView {
         bounds.fill()
         let coral = NSColor(red: 1, green: 0.416, blue: 0.302, alpha: 1)
         for (slot, rect) in slots {
-            let r = rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
-            let path = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
+            var r = rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
+            // Half-pill flush with the edge: extend the pill past the edge so the flat side is cut off by the screen.
+            let rad = min(r.width, r.height) / 2
+            switch slot.column {
+            case .left: r = NSRect(x: r.minX - rad, y: r.minY, width: r.width + rad, height: r.height)
+            case .right: r.size.width += rad
+            case .center: r = NSRect(x: r.minX, y: r.minY - rad, width: r.width, height: r.height + rad)
+            }
+            let path = NSBezierPath(roundedRect: r, xRadius: rad, yRadius: rad)
             if slot == highlight {
                 coral.withAlphaComponent(0.25).setFill()
                 path.fill()
@@ -375,10 +399,10 @@ struct PillView: View {
                 HoverBar(model: model)
                     .transition(.scale(scale: 0.4, anchor: model.barSlot.anchor).combined(with: .opacity))
             } else if model.showIdleBar {
-                Capsule()
+                HugShape(flat: model.barSlot.flatEdges)
                     .fill(Theme.bar.opacity(0.78))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-                    .frame(width: 40, height: 7)
+                    .overlay(HugShape(flat: model.barSlot.flatEdges).stroke(.white.opacity(0.18), lineWidth: 0.5))
+                    .frame(width: model.barSlot.idleSize.width, height: model.barSlot.idleSize.height)
                     .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
                     .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: model.barSlot.anchor)))
             }
@@ -439,8 +463,8 @@ struct PillView: View {
             .padding(.horizontal, horizontal)
             .frame(height: 46)
             .background(
-                Capsule().fill(Theme.bar)
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                HugShape(flat: model.barSlot.flatEdges).fill(Theme.bar)
+                    .overlay(HugShape(flat: model.barSlot.flatEdges).stroke(.white.opacity(0.08), lineWidth: 1))
                     .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
             )
             .transition(.asymmetric(insertion: .scale(scale: 0.5, anchor: model.barSlot.anchor).combined(with: .opacity),
@@ -490,10 +514,26 @@ struct HoverBar: View {
         .padding(.trailing, 5)
         .frame(height: 34)
         .background(
-            Capsule().fill(Theme.bar)
-                .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            HugShape(flat: model.barSlot.flatEdges).fill(Theme.bar)
+                .overlay(HugShape(flat: model.barSlot.flatEdges).stroke(.white.opacity(0.08), lineWidth: 1))
                 .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
         )
+    }
+}
+
+/// A capsule whose side(s) facing the screen edge are flat, so the bar hugs the edge like Willow's.
+struct HugShape: Shape {
+    var flat: Edge.Set
+    func path(in rect: CGRect) -> Path {
+        let r = min(rect.width, rect.height) / 2
+        func radius(_ a: Edge.Set, _ b: Edge.Set) -> CGFloat {
+            flat.isDisjoint(with: a.union(b)) ? r : 0
+        }
+        return UnevenRoundedRectangle(
+            topLeadingRadius: radius(.top, .leading), bottomLeadingRadius: radius(.bottom, .leading),
+            bottomTrailingRadius: radius(.bottom, .trailing), topTrailingRadius: radius(.top, .trailing),
+            style: .continuous
+        ).path(in: rect)
     }
 }
 

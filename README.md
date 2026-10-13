@@ -16,7 +16,7 @@ Hold <kbd>⌃ Control</kbd>, speak, let go. Clean text appears wherever your cur
 - **Hold-to-talk anywhere** — Control (or Fn / Right ⌥ / Right ⌘). Pressing another key while holding cancels, so ⌃C etc. still work.
 - **Hands-free** — double-tap <kbd>⌃</kbd> and talk without holding anything. Tap <kbd>⌃</kbd> again (or click ■) to insert, <kbd>Esc</kbd> to cancel. The bar shows a live timer; text goes wherever your cursor is when you stop. Auto-stops after 10 minutes.
 - **Floating bar** — thin line when idle; live coral waveform while listening; ✓ when inserted. Hover it to switch **EN ↔ NO**.
-- **Put the bar anywhere** — hover it and drag: dashed outlines show the 8 spots it snaps to (corners, top & bottom center, left & right side). Or pick a spot in Settings.
+- **Put the bar anywhere** — hover it and drag: dashed outlines show the 7 spots it snaps to (the four corners, bottom center, left & right side). Like Willow, it hugs the screen edge — flat against the edge, rounded on the inside. Or pick a spot in Settings.
 - **100% local speech-to-text** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp):
   - English / Auto → OpenAI Whisper small
   - Norsk → [NbAiLab nb-whisper-small](https://huggingface.co/NbAiLab/nb-whisper-small) (much better Norwegian)
