@@ -1,12 +1,18 @@
 #!/bin/zsh
-# Builds Diktat.app (ad-hoc signed menu-bar app) into ./build/
+# Builds Diktat.app (ad-hoc signed menu-bar app) into ./build/ and installs it on the Desktop.
+# OUT_DIR=/some/dir ./build-app.sh builds /some/dir/Diktat.app instead and leaves the Desktop alone.
 set -e
 cd "$(dirname "$0")"
 swift build -c release
-APP=build/Diktat.app
+APP="${OUT_DIR:-build}/Diktat.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks"
 cp .build/release/Diktat "$APP/Contents/MacOS/Diktat"
+# whisper.cpp is linked as @rpath/whisper.framework, so the bundle carries it and the executable looks there.
+ditto .build/release/whisper.framework "$APP/Contents/Frameworks/whisper.framework"
+if ! otool -l "$APP/Contents/MacOS/Diktat" | grep -q "path @executable_path/../Frameworks "; then
+    install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Diktat"
+fi
 # App icon: the binary renders its own logo (SwiftUI) into an .iconset, iconutil packs it.
 mkdir -p "$APP/Contents/Resources"
 ICONSET=$(mktemp -d)/AppIcon.iconset
@@ -28,8 +34,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>Diktat records your voice while you hold the hotkey.</string>
 </dict></plist>
 PLIST
+# Sign inside out: the framework first, then the app that contains it.
+codesign --force --sign - "$APP/Contents/Frameworks/whisper.framework"
 # Fixed designated requirement (identifier only) so the Accessibility/Microphone grants survive rebuilds.
 codesign --force --sign - -r='designated => identifier "local.diktat"' "$APP"
 echo "Built $APP"
+if [[ -n "$OUT_DIR" ]]; then exit 0; fi
 # Install on the Desktop, where the + dialog in Accessibility settings can find it.
 rm -rf ~/Desktop/Diktat.app && cp -R "$APP" ~/Desktop/ && echo "Installed ~/Desktop/Diktat.app"
