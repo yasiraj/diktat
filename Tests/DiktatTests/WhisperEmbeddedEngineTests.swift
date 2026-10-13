@@ -68,6 +68,8 @@ private func speech(_ text: String, in dir: URL) throws -> [Float] {
             let samples = try speech("Hello, this is a test of the dictation app.", in: tmp)
             let engine = WhisperEmbeddedEngine(modelsDirectory: AppPaths.support, threads: 2)
             await engine.prewarm(language: "en")
+            let afterPrewarm = await engine.loadCount
+            #expect(afterPrewarm == 1)
             await engine.prewarm(language: "en")
             _ = try await engine.transcribe(samples: samples, language: "en", prompt: "")
             let loads = await engine.loadCount
@@ -93,6 +95,7 @@ private func speech(_ text: String, in dir: URL) throws -> [Float] {
 private struct StubEngine: SpeechEngine {
     let output: Result<String, SpeechEngineError>
     func transcribe(samples: [Float], language: String, prompt: String) async throws -> String { try output.get() }
+    func prewarm(language: String) async {}
 }
 
 @Suite struct FallbackSpeechEngineTests {

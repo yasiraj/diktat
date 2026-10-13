@@ -10,10 +10,6 @@ protocol SpeechEngine: Sendable {
     func prewarm(language: String) async
 }
 
-extension SpeechEngine {
-    func prewarm(language: String) async {}
-}
-
 enum SpeechEngines {
     /// The one place the app chooses its engine: whisper.cpp in-process. If that engine's model won't load,
     /// dictation falls back to whisper-cli, but only when it is installed; it isn't required.

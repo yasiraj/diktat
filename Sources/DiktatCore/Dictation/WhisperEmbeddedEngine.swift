@@ -36,7 +36,7 @@ actor WhisperEmbeddedEngine: SpeechEngine {
 
     /// Loads the model for `language` now, so the next dictation doesn't wait for it. A failure is logged here
     /// and reported again when dictation actually needs the model.
-    func prewarm(language: String) {
+    func prewarm(language: String) async {
         let model = Transcriber.model(for: language, in: modelsDirectory)
         guard FileManager.default.fileExists(atPath: model.path) else { return }
         do {

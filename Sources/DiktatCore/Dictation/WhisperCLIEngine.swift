@@ -21,6 +21,9 @@ struct WhisperCLIEngine: SpeechEngine {
         ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"].first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    /// Nothing to load: each run starts a process.
+    func prewarm(language: String) async {}
+
     func transcribe(samples: [Float], language: String, prompt: String) async throws -> String {
         guard let cli = cliPath else { throw SpeechEngineError.cliNotFound }
         let modelURL = Transcriber.model(for: language, in: modelsDirectory)

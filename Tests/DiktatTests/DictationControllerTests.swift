@@ -18,6 +18,7 @@ final class FakeEngine: SpeechEngine, @unchecked Sendable {
         calls.append((samples.count, language, prompt))
         return try result.get()
     }
+    func prewarm(language: String) async {}
 }
 
 final class FakeContext: ContextProviding {
