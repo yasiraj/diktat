@@ -29,6 +29,7 @@ let whisperOutputCases: [OutputCase] = [
     OutputCase("hallucination: thank you for watching", "Thank you for watching.", ""),
     OutputCase("hallucination: takk for at du så på", "Takk for at du så på!\n", ""),
     OutputCase("hallucination: takk for meg alone", "Takk for meg.", ""),
+    OutputCase("short real sign-off is kept", "Takk for meg, vi ses", "Takk for meg, vi ses"),
     OutputCase("hallucination match is case-insensitive", "THANKS FOR WATCHING", ""),
     // A real dictation that merely starts like a sign-off must survive (it used to be blanked).
     OutputCase("sign-off prefix in a real sentence is kept",

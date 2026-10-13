@@ -224,6 +224,8 @@ final class DictationController {
                 Log.dictation.notice("paste blocked (no Accessibility); copied to clipboard")
                 fail(.accessibilityMissing)
             }
+            // Whatever was said into a password field stays out of the history file.
+            guard !secureAtStop else { return }
             deps.saveHistory(HistoryRecord(
                 time: deps.now(), app: ctx.bundleID, raw: raw, cleaned: cleaned, lang: settings.language,
                 audioSec: held, asrSec: asrTime, totalSec: deps.now().timeIntervalSince(started)))

@@ -28,9 +28,13 @@ struct FallbackSpeechEngine: SpeechEngine {
     func transcribe(samples: [Float], language: String, prompt: String) async throws -> String {
         do {
             return try await primary.transcribe(samples: samples, language: language, prompt: prompt)
-        } catch SpeechEngineError.modelLoadFailed, SpeechEngineError.inferenceFailed {
+        } catch let primaryError as SpeechEngineError where primaryError.allowsFallback {
             Log.dictation.error("embedded whisper failed; falling back to whisper-cli")
-            return try await fallback.transcribe(samples: samples, language: language, prompt: prompt)
+            do {
+                return try await fallback.transcribe(samples: samples, language: language, prompt: prompt)
+            } catch {
+                throw primaryError  // the embedded engine's message is the one that says how to fix it
+            }
         }
     }
 
@@ -45,6 +49,14 @@ enum SpeechEngineError: LocalizedError, Equatable {
     case modelLoadFailed(String)
     case inferenceFailed(Int32)
     case processFailed(Int32)
+
+    /// Load and inference failures are worth retrying with another engine; a missing model isn't.
+    var allowsFallback: Bool {
+        switch self {
+        case .modelLoadFailed, .inferenceFailed: true
+        default: false
+        }
+    }
 
     var errorDescription: String? {
         switch self {

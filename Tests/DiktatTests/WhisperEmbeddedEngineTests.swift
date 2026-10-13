@@ -114,6 +114,14 @@ private struct StubEngine: SpeechEngine {
         }
     }
 
+    @Test func whenBothFailThePrimaryErrorIsReported() async throws {
+        let engine = FallbackSpeechEngine(primary: StubEngine(output: .failure(.modelLoadFailed("x.bin"))),
+                                          fallback: StubEngine(output: .failure(.processFailed(1))))
+        await #expect(throws: SpeechEngineError.modelLoadFailed("x.bin")) {
+            _ = try await engine.transcribe(samples: [0.1], language: "en", prompt: "")
+        }
+    }
+
     @Test func primaryResultIsUsedWhenItWorks() async throws {
         let engine = FallbackSpeechEngine(primary: StubEngine(output: .success("embedded")),
                                           fallback: StubEngine(output: .success("from the cli")))

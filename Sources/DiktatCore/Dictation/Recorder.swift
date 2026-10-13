@@ -58,7 +58,11 @@ final class Recorder {
             self.lock.lock(); self.samples.append(contentsOf: chunk); self.lock.unlock()
         }
         engine.prepare()
-        try engine.start()
+        do { try engine.start() } catch {
+            // Otherwise the next start installs a second tap on bus 0, which raises an exception.
+            input.removeTap(onBus: 0)
+            throw error
+        }
         isRecording = true
     }
 

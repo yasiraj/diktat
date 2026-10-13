@@ -22,7 +22,7 @@ enum WhisperOutput {
     private static let credits = ["teksting av", "undertekster", "tekst:", "subtitles by"]
     private static let signOffs = ["takk for at du så", "takk for meg", "thanks for watching", "thank you for watching"]
     /// Words allowed after a sign-off ("Takk for at du så på!") before it counts as real speech.
-    private static let signOffTail = 2
+    private static let signOffTail = 1
 
     static func isHallucination(_ text: String) -> Bool {
         let lower = text.lowercased()

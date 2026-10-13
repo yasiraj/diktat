@@ -185,6 +185,7 @@ final class Session {
         #expect(s.inserter.copied == ["Hello world"])
         #expect(s.controller.state == .failed(.secureFieldAtStop))
         #expect(s.notices.isEmpty)
+        #expect(s.history.isEmpty)
     }
 
     @Test func withoutAccessibilityTheTextGoesToTheClipboardWithANotice() async {

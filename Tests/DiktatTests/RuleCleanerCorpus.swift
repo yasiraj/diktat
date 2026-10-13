@@ -81,6 +81,10 @@ let correctionCases: [CleanerCase] = [
     CleanerCase("marker split across sentences is not a marker", "Nei. Jeg mener bare det", expected: "Nei. Jeg mener bare det"),
     CleanerCase("EN correction replaces a repeated unit as a phrase", "I bought two apples no wait three apples", expected: "I bought three apples"),
     CleanerCase("EN correction keeps trailing period", "it costs ten dollars no wait twelve dollars.", expected: "It costs twelve dollars."),
+    // "to" is also English "to", so the phrase can't safely reach it; the point is that "har" survives.
+    CleanerCase("NB phrase correction never reaches past a function word", "Vi har to hunder, nei jeg mener tre gule hunder", expected: "Vi har to tre gule hunder"),
+    CleanerCase("NB weak marker after a long clause is speech", "Vi har et godt team, jeg mener vi bør ansette", expected: "Vi har et godt team, jeg mener vi bør ansette"),
+    CleanerCase("EN weak marker after a long clause is speech", "I think the plan is good, I mean the team should decide", expected: "I think the plan is good, I mean the team should decide"),
 ]
 
 let casingCases: [CleanerCase] = [

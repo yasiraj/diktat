@@ -45,8 +45,12 @@ struct HistoryStore {
         ]
         guard var line = try? JSONSerialization.data(withJSONObject: entry) else { return }
         line.append(0x0A)
+        // The throwing FileHandle API: the legacy write/seek raise Objective-C exceptions (a crash) on a full disk.
         if let h = try? FileHandle(forWritingTo: url) {
-            h.seekToEndOfFile(); h.write(line); try? h.close()
+            defer { try? h.close() }
+            do { try h.seekToEnd(); try h.write(contentsOf: line) } catch {
+                Log.dictation.error("history write failed: \(error.localizedDescription, privacy: .public)")
+            }
         } else {
             try? line.write(to: url)
         }

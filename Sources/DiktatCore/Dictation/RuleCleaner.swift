@@ -270,7 +270,10 @@ enum RuleCleaner {
 
         // 1. Anchor: the replacement repeats a word from just before the marker.
         //    "send it to Tom no wait to Anna" -> "send it to Anna"
-        if let j = wordsBefore.suffix(6).last(where: { toks[$0].lower == first }) {
+        //    A weak marker ("I mean") only anchors a short span; a long one is more likely ordinary speech:
+        //    "vi har et godt team, jeg mener vi bør ansette" is left alone.
+        if let j = wordsBefore.suffix(6).last(where: { toks[$0].lower == first }),
+           m.strong || wordsBefore.filter({ $0 >= j }).count <= 3 {
             var out = toks
             out.removeSubrange(j..<end)
             return out
@@ -282,8 +285,14 @@ enum RuleCleaner {
            !stopwords.contains(toks[k].lower), !stopwords.contains(first) {
             // "ten dollars no wait twelve dollars": the replacement repeats the last word, so it replaces
             // as many words as it has ("ten dollars"), not just the last one.
+            // It never reaches back past a function word: "vi har to hunder nei jeg mener tre gule hunder" keeps "har".
             let n = wordsAfter.count
-            if n >= 2, wordsBefore.count >= n, toks[wordsAfter[n - 1]].lower == toks[k].lower { k = wordsBefore[wordsBefore.count - n] }
+            if n >= 2, toks[wordsAfter[n - 1]].lower == toks[k].lower {
+                for idx in wordsBefore.suffix(n).dropLast().reversed() {
+                    if stopwords.contains(toks[idx].lower) { break }
+                    k = idx
+                }
+            }
             var out = toks
             out.removeSubrange(k..<end)
             return out
