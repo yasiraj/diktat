@@ -5,9 +5,16 @@ let package = Package(
     name: "Diktat",
     platforms: [.macOS("26.0")],
     targets: [
+        // whisper.cpp v1.9.5 (release b5454), prebuilt. Linked in-process so the models stay loaded between dictations.
+        .binaryTarget(
+            name: "whisper",
+            url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-b5454-xcframework.zip",
+            checksum: "e57f8c48933000acabc13bb913fbe82805d483a2deff692cc6738836bd92393b"
+        ),
         // All logic and UI. Kept separate from the executable so tests can import it.
         .target(
             name: "DiktatCore",
+            dependencies: ["whisper"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // Thin entry point; the product name stays `Diktat` (build-app.sh copies .build/release/Diktat).
