@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFDF8"/>
+      <stop offset="1" stop-color="#EFE6D6"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#bg)"/>
+  <!-- Text caret -->
+  <rect x="352" y="300" width="60" height="424" rx="30" fill="#14213D"/>
+  <!-- Voice bars trailing the caret -->
+  <g fill="#FF6A4D">
+    <rect x="472" y="412" width="40" height="200" rx="20"/>
+    <rect x="552" y="332" width="40" height="360" rx="20"/>
+    <rect x="632" y="392" width="40" height="240" rx="20"/>
+  </g>
+</svg>
