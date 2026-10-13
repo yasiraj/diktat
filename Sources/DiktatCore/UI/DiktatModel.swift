@@ -103,12 +103,12 @@ final class DiktatModel: ObservableObject {
         let word = w.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !word.isEmpty, !vocabulary.contains(word) else { return }
         vocabulary.append(word)
-        Vocabulary.save(vocabulary)
+        Vocabulary.add(word)
     }
 
     func removeWord(_ w: String) {
         vocabulary.removeAll { $0 == w }
-        Vocabulary.save(vocabulary)
+        Vocabulary.remove(w)
     }
 
     func refreshPermissions() {

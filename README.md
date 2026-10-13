@@ -88,7 +88,7 @@ Notes on the speech engine:
 - Measured on an M-series Mac, `ggml-small-q5_1` for a 3-second clip: first call after launch ~0.5 s (the load is done at launch), warm ~0.5 s. Without prewarm, the first call adds ~1 s for the load.
 - Each build of `build-app.sh` runs `swift build -c release` and re-signs the bundle. Use `OUT_DIR` to build somewhere other than `build/` and `~/Desktop`.
 
-Logs go to the unified log: `log stream --predicate 'subsystem == "local.diktat"'` (dictated text is redacted as `<private>`).
+Logs go to the unified log: `log stream --level info --predicate 'subsystem == "local.diktat"'` (dictation milestones are also kept for `log show --last 1h --predicate 'subsystem == "local.diktat"'`) (dictated text is redacted as `<private>`).
 Debug builds can render UI screenshots: launch with `DIKTAT_UI_SNAPSHOT_DIR=/some/dir` and post the distributed
 notification `local.diktat.snapshot`.
 

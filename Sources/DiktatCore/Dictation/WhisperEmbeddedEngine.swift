@@ -69,7 +69,7 @@ actor WhisperEmbeddedEngine: SpeechEngine {
         }
         contexts[model] = ctx
         loadCount += 1
-        Log.dictation.info("loaded model \(model.lastPathComponent, privacy: .public)")
+        Log.dictation.notice("loaded model \(model.lastPathComponent, privacy: .public)")
         return ctx
     }
 

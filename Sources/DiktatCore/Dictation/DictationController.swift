@@ -153,7 +153,7 @@ final class DictationController {
     func cancel() {
         guard micOn else { if !state.isFailed { set(.idle) }; return }
         micOn = false
-        Log.dictation.info("cancelled")
+        Log.dictation.notice("cancelled")
         _ = deps.recorder.stop()
         if !state.isFailed { set(.idle) }
     }
@@ -166,9 +166,9 @@ final class DictationController {
         let samples = deps.recorder.stop()
         let held = deps.now().timeIntervalSince(pressedAt)
         let level = Recorder.rms(samples)
-        Log.dictation.info("recording stopped held=\(String(format: "%.2f", held))s samples=\(samples.count) rms=\(String(format: "%.4f", level)) handsFree=\(wasHandsFree)")
+        Log.dictation.notice("recording stopped held=\(String(format: "%.2f", held))s samples=\(samples.count) rms=\(String(format: "%.4f", level)) handsFree=\(wasHandsFree)")
         guard held > deps.minDuration, level > deps.minLevel else {
-            Log.dictation.info("discarded: too short or silent")
+            Log.dictation.notice("discarded: too short or silent")
             set(.idle)
             onEvent(.finished)
             return
@@ -200,7 +200,7 @@ final class DictationController {
         do {
             let started = deps.now()
             let raw = try await deps.engine.transcribe(samples: samples, language: settings.language, prompt: prompt)
-            Log.dictation.info("transcript (\(settings.language, privacy: .public)): \(raw, privacy: .private)")
+            Log.dictation.notice("transcript (\(settings.language, privacy: .public)): \(raw, privacy: .private)")
             guard !raw.isEmpty else { set(.idle); return }
             let asrTime = deps.now().timeIntervalSince(started)
             // Instant rule-based cleanup always; the on-device model is an optional (slow) extra pass.
@@ -212,16 +212,16 @@ final class DictationController {
             if secureAtStop {
                 // Never type dictation into a password field.
                 deps.inserter.copyToClipboard(final)
-                Log.dictation.info("password field focused at stop; copied to clipboard instead")
+                Log.dictation.notice("password field focused at stop; copied to clipboard instead")
                 flash(.failed(.secureFieldAtStop))
             } else if deps.inserter.canInsert {
                 deps.inserter.insert(final)
-                Log.dictation.info("pasted: \(final, privacy: .private)")
+                Log.dictation.notice("pasted: \(final, privacy: .private)")
                 flash(.inserted)
             } else {
                 // macOS silently drops synthetic ⌘V from untrusted apps — leave the text on the clipboard instead.
                 deps.inserter.copyToClipboard(final)
-                Log.dictation.info("paste blocked (no Accessibility); copied to clipboard")
+                Log.dictation.notice("paste blocked (no Accessibility); copied to clipboard")
                 fail(.accessibilityMissing)
             }
             deps.saveHistory(HistoryRecord(

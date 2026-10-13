@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         let trusted = AXIsProcessTrustedWithOptions(opts)
-        Log.app.info("launch: accessibilityTrusted=\(trusted) hotkey=\(model.hotkey.rawValue, privacy: .public) language=\(model.language, privacy: .public)")
+        Log.app.notice("launch: accessibilityTrusted=\(trusted) hotkey=\(model.hotkey.rawValue, privacy: .public) language=\(model.language, privacy: .public)")
 
         // Pick up permission grants without a restart.
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in

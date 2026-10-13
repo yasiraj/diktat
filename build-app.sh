@@ -2,6 +2,7 @@
 # Builds Diktat.app (ad-hoc signed menu-bar app) into ./build/ and installs it on the Desktop.
 # OUT_DIR=/some/dir ./build-app.sh builds /some/dir/Diktat.app instead and leaves the Desktop alone.
 set -e
+[[ -n "$OUT_DIR" ]] && OUT_DIR="${OUT_DIR:a}"  # absolute, before the cd below
 cd "$(dirname "$0")"
 swift build -c release
 APP="${OUT_DIR:-build}/Diktat.app"
