@@ -49,27 +49,40 @@ The app is ad-hoc signed with a fixed identity, so the permissions survive rebui
 ## How it works
 1. **Hotkey** – a global `flagsChanged` monitor feeds `HotkeyStateMachine` (hold = push-to-talk, double-tap within 0.35 s = hands-free, tap = stop, Esc = cancel), using the events' own timestamps; the mic opens on the first press so no words are clipped. Polling the hardware key state means a lost key-up can never leave the mic on.
 2. **Context** – `AXFocusedUIElement` → value, selected range, ~800 chars before / 200 after the cursor.
-3. **Speech-to-text** – 16 kHz mono WAV → `whisper-cli`, prompted with your dictionary + the text before the cursor.
+3. **Speech-to-text** – a `SpeechEngine` (today: 16 kHz mono WAV → `whisper-cli`), prompted with your dictionary + the text before the cursor.
 4. **Cleanup** – `RuleCleaner` (deterministic, ~0.2 ms).
-5. **Insert** – save clipboard → paste with a synthetic ⌘V → restore clipboard.
+5. **Insert** – save clipboard → paste with a synthetic ⌘V → restore clipboard (all types, after a second).
 
 ## Project layout
 | Path | What |
 |---|---|
-| `Sources/Diktat/AppDelegate.swift` | Dictation flow, hotkey, menu bar |
-| `Sources/Diktat/Pill.swift` | Floating bar (states, waveform, hover language chip, drag-to-snap positions) |
-| `Sources/Diktat/HotkeyStateMachine.swift` | Push-to-talk / double-tap hands-free gestures (pure, tested) |
-| `Sources/Diktat/MainWindow.swift` | Home, History, Dictionary, Settings |
-| `Sources/Diktat/Theme.swift` | Palette, logo (drawn in SwiftUI), icon renderer |
-| `Sources/Diktat/Recorder.swift` · `Transcriber.swift` · `RuleCleaner.swift` · `Context.swift` · `Inserter.swift` | Audio, whisper.cpp, cleanup, AX context, paste |
-| `Tests/rulecleaner_test.swift` · `Tests/hotkey_test.swift` | Cleaner and hotkey tests (no Xcode needed) |
+| `Sources/Diktat/main.swift` | Thin executable (product `Diktat`); calls `DiktatApp.run` |
+| `Sources/DiktatCore/App/` | `AppDelegate` (menu bar, hotkey monitors, wiring), paths, logging, hotkey options, dictionary file |
+| `Sources/DiktatCore/Dictation/DictationController.swift` | One dictation: record → transcribe → clean → insert, with an explicit state/error model |
+| `Sources/DiktatCore/Dictation/HotkeyStateMachine.swift` | Push-to-talk / double-tap hands-free gestures (pure, tested) |
+| `Sources/DiktatCore/Dictation/SpeechEngine.swift` · `WhisperCLIEngine.swift` · `WhisperOutput.swift` | Speech-engine protocol, the `whisper-cli` implementation, and its output post-processing |
+| `Sources/DiktatCore/Dictation/RuleCleaner.swift` · `Cleaner.swift` | Rule-based cleanup, optional Apple Intelligence pass |
+| `Sources/DiktatCore/Dictation/Recorder.swift` · `Context.swift` · `Inserter.swift` · `HistoryStore.swift` | Audio, AX context, paste, history file |
+| `Sources/DiktatCore/UI/` | Floating bar (`Pill`), main window screens, theme and logo |
+| `Tests/DiktatTests/` | Swift Testing suites (no whisper, models, mic or Accessibility needed) |
 | `design/` | Logo, concept board, screenshots |
 
-Run the tests:
+To add another speech engine, conform to `SpeechEngine` and return it from `SpeechEngines.makeDefault()`.
+
+## Development
 ```bash
-swiftc -parse-as-library -o /tmp/rctest Sources/Diktat/Context.swift Sources/Diktat/RuleCleaner.swift Tests/rulecleaner_test.swift && /tmp/rctest
-swiftc -parse-as-library -o /tmp/hktest Sources/Diktat/HotkeyStateMachine.swift Tests/hotkey_test.swift && /tmp/hktest
+swift build                 # debug build of the DiktatCore library and the Diktat executable
+swift build -c release
+swift test                  # all tests
+scripts/test.sh             # same, and works with only the Command Line Tools installed (see below)
 ```
+Tests use [Swift Testing](https://developer.apple.com/documentation/testing). With Xcode selected `swift test` is all you need.
+With only the Command Line Tools, plain `swift test` can't find `Testing.framework` (and silently runs nothing), so use
+`scripts/test.sh`, which adds the framework paths for you.
+
+Logs go to the unified log: `log stream --predicate 'subsystem == "local.diktat"'` (dictated text is redacted as `<private>`).
+Debug builds can render UI screenshots: launch with `DIKTAT_UI_SNAPSHOT_DIR=/some/dir` and post the distributed
+notification `local.diktat.snapshot`.
 
 ## Privacy
 No network calls. Audio is written to a temp file for whisper.cpp and deleted right after; history and dictionary live in `~/Library/Application Support/Diktat/`.
