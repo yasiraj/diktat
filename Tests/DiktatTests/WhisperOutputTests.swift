@@ -35,6 +35,13 @@ let whisperOutputCases: [OutputCase] = [
     OutputCase("sign-off prefix in a real sentence is kept",
                "Takk for meg, det var en fin dag og vi sees snart", "Takk for meg, det var en fin dag og vi sees snart"),
     OutputCase("credit words later in the text are kept", "Jeg leste teksting av filmen", "Jeg leste teksting av filmen"),
+    // Output with no letters or digits is not speech (seen on silence: "..").
+    OutputCase("punctuation only is dropped", "..", ""),
+    OutputCase("dashes only are dropped", "- - -", ""),
+    OutputCase("digits are speech", "42", "42"),
+    // Whisper sometimes ends a sound annotation with a period.
+    OutputCase("annotation with trailing period is dropped", "(sizzling).", ""),
+    OutputCase("bracket annotation with trailing period is dropped", "Hei der\n[Music].", "Hei der"),
 ]
 
 @Suite struct WhisperOutputTests {

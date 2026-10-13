@@ -2,7 +2,7 @@ import Foundation
 
 /// Turns recorded audio into raw text. The app talks to this and never to a concrete engine, so the engine
 /// can change (in-process whisper.cpp now, the whisper-cli subprocess as a fallback) without touching the app.
-protocol SpeechEngine: Sendable {
+public protocol SpeechEngine: Sendable {
     /// `samples` are 16 kHz mono floats; `language` is "en", "no" or "auto"; `prompt` biases spelling
     /// (personal dictionary + text near the cursor). Returns trimmed text, "" for silence or noise.
     func transcribe(samples: [Float], language: String, prompt: String) async throws -> String
@@ -66,6 +66,28 @@ enum SpeechEngineError: LocalizedError, Equatable {
         case .inferenceFailed(let code): "Transcription failed (whisper.cpp error \(code))."
         case .processFailed(let status): "whisper-cli exited with \(status)"
         }
+    }
+}
+
+/// Near-silence is never sent to a model: Whisper writes words for it ("you", "kanskje", "bitter").
+/// Every engine can check this before transcribing.
+enum SilenceGate {
+    /// RMS of 16 kHz mono samples (full scale is 1). Speech in the benchmark corpus is at least 0.086; digital
+    /// silence and hum are at most 0.009. 0.02 (about -34 dBFS) is far below speech. A missed quiet word costs
+    /// more than a hallucinated one, so the threshold is not raised to 0.03, which would also catch the louder
+    /// noise clip (0.027) that still gets through.
+    static let threshold: Float = 0.02
+    /// Measured over the loudest 250 ms (shorter than a word, long enough that one click stays quiet), not the whole take: a few quiet words in a long hands-free recording
+    /// average far below the threshold but still peak above it.
+    static let window = 4_000
+
+    static func isSilent(_ samples: [Float]) -> Bool {
+        var start = 0
+        repeat {
+            if Recorder.rms(Array(samples[start..<min(start + window, samples.count)])) >= threshold { return false }
+            start += window / 2
+        } while start + window / 2 < samples.count
+        return true
     }
 }
 

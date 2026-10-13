@@ -2,7 +2,8 @@ import Foundation
 
 /// Post-processing of whisper.cpp text (from the embedded engine or `whisper-cli` stdout). Pure, so it can be tested without a model.
 enum WhisperOutput {
-    /// Drops `[BLANK_AUDIO]` / `(music)` style lines, joins the rest into one line, and blanks known hallucinations.
+    /// Drops `[BLANK_AUDIO]` / `(music)` style lines, joins the rest into one line, and blanks known hallucinations
+    /// and output with no letters or digits ("..", "- - -").
     static func clean(_ output: String) -> String {
         let text = output
             .components(separatedBy: .newlines)
@@ -10,12 +11,14 @@ enum WhisperOutput {
             .filter { !$0.isEmpty && !isAnnotation($0) }
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return "" }
         return isHallucination(text) ? "" : text
     }
 
-    /// A whole line in brackets or parentheses: Whisper's sound annotations.
+    /// A whole line in brackets or parentheses: Whisper's sound annotations. A trailing period ("(sizzling).") still counts.
     static func isAnnotation(_ line: String) -> Bool {
-        (line.hasPrefix("[") && line.hasSuffix("]")) || (line.hasPrefix("(") && line.hasSuffix(")"))
+        let core = line.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,; "))
+        return (core.hasPrefix("[") && core.hasSuffix("]")) || (core.hasPrefix("(") && core.hasSuffix(")"))
     }
 
     /// Whisper's well-known hallucinations on silence/noise (Norwegian TV subtitles, YouTube outros).

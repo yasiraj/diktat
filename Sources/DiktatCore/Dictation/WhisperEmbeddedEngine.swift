@@ -4,7 +4,7 @@ import whisper  // framework module from whisper-b5454-xcframework (see Package.
 /// Local speech-to-text with whisper.cpp linked into the app. One `whisper_context` per model file, loaded on
 /// first use and kept for the app's lifetime, so only the first dictation after launch (or after a language
 /// change that wasn't prewarmed) pays the model load. A context isn't thread-safe; the actor runs every call.
-actor WhisperEmbeddedEngine: SpeechEngine {
+public actor WhisperEmbeddedEngine: SpeechEngine {
     private let modelsDirectory: URL
     private let threads: Int32
     private var contexts: [URL: OpaquePointer] = [:]
@@ -33,7 +33,13 @@ actor WhisperEmbeddedEngine: SpeechEngine {
         for ctx in contexts.values { whisper_free(ctx) }
     }
 
-    func transcribe(samples: [Float], language: String, prompt: String) async throws -> String {
+    /// The app's engine with a chosen thread count, for the benchmark.
+    public init(threads: Int) {
+        self.init(modelsDirectory: AppPaths.support, threads: Int32(threads))
+    }
+
+    public func transcribe(samples: [Float], language: String, prompt: String) async throws -> String {
+        guard !SilenceGate.isSilent(samples) else { return "" }
         let model = Transcriber.model(for: language, in: modelsDirectory)
         guard FileManager.default.fileExists(atPath: model.path) else {
             throw SpeechEngineError.modelMissing(model.lastPathComponent)
@@ -48,7 +54,7 @@ actor WhisperEmbeddedEngine: SpeechEngine {
 
     /// Loads the model for `language` now, so the next dictation doesn't wait for it. A failure is logged here
     /// and reported again when dictation actually needs the model.
-    func prewarm(language: String) async {
+    public func prewarm(language: String) async {
         let model = Transcriber.model(for: language, in: modelsDirectory)
         guard FileManager.default.fileExists(atPath: model.path) else { return }
         do {
