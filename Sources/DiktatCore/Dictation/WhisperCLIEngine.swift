@@ -36,6 +36,7 @@ public struct WhisperCLIEngine: SpeechEngine {
         guard FileManager.default.fileExists(atPath: modelURL.path) else {
             throw SpeechEngineError.modelMissing(modelURL.lastPathComponent)
         }
+        guard !SilenceGate.isSilent(samples) else { return "" }
 
         let wav = tempDirectory.appendingPathComponent("\(Self.tempPrefix)\(UUID().uuidString).wav")
         // Registered before the write so a half-written file is removed too, whatever happens next.

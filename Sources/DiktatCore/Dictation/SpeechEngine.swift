@@ -27,6 +27,20 @@ enum SpeechEngineError: LocalizedError, Equatable {
     }
 }
 
+/// Near-silence is never sent to a model: Whisper writes words for it ("you", "kanskje", "bitter").
+/// Every engine can check this before transcribing.
+enum SilenceGate {
+    /// RMS of 16 kHz mono samples (full scale is 1). Speech in the benchmark corpus is at least 0.086; digital
+    /// silence and hum are at most 0.009. 0.02 (about -34 dBFS) is far below speech. A missed quiet word costs
+    /// more than a hallucinated one, so the threshold is not raised to 0.03, which would also catch the louder
+    /// noise clip (0.027) that still gets through.
+    static let threshold: Float = 0.02
+
+    static func isSilent(_ samples: [Float]) -> Bool {
+        Recorder.rms(samples) < threshold
+    }
+}
+
 /// Where the Whisper model files live. Shared by every engine.
 enum Transcriber {
     /// NbAiLab's model is far better at Norwegian but always assumes Norwegian (and translates English),
