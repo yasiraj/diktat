@@ -65,9 +65,10 @@ The app is ad-hoc signed with a fixed identity, so the permissions survive rebui
 | `Sources/DiktatCore/Dictation/Recorder.swift` · `Context.swift` · `Inserter.swift` · `HistoryStore.swift` | Audio, AX context, paste, history file |
 | `Sources/DiktatCore/UI/` | Floating bar (`Pill`), main window screens, theme and logo |
 | `Tests/DiktatTests/` | Swift Testing suites (no whisper, models, mic or Accessibility needed) |
+| `Sources/DiktatCore/Bench/` · `Sources/DiktatBench/` | Benchmark harness and WER/CER metrics (`DiktatBench`); see [Benchmark](#benchmark) |
 | `design/` | Logo, concept board, screenshots |
 
-To add another speech engine, conform to `SpeechEngine` and return it from `SpeechEngines.makeDefault()`.
+To add another speech engine, conform to `SpeechEngine` and return it from `SpeechEngines.makeDefault()`. To benchmark it, add one line to the registry in `Sources/DiktatBench/main.swift`.
 
 ## Development
 ```bash
@@ -79,6 +80,31 @@ scripts/test.sh             # same, and works with only the Command Line Tools i
 Tests use [Swift Testing](https://developer.apple.com/documentation/testing). With Xcode selected `swift test` is all you need.
 With only the Command Line Tools, plain `swift test` can't find `Testing.framework` (and silently runs nothing), so use
 `scripts/test.sh`, which adds the framework paths for you.
+
+### Benchmark
+`DiktatBench` measures word and character error rates per language and kind, hallucinations on silence, cleanup
+quality on filler clips, and latency (wall time and real-time factor). It needs whisper-cli and the models, so it is
+not part of `swift test`. Results and method: [docs/benchmark.md](docs/benchmark.md).
+
+```bash
+swift run -c release DiktatBench --corpus <dir>                        # all clips; prints a summary
+swift run -c release DiktatBench --corpus <dir> --language no --kinds technical,filler --threads 4 --runs 3
+swift run -c release DiktatBench --corpus <dir> --prompt-file prompt.txt --out bench-out   # report.md + results.json
+```
+
+Options: `--engine cli` (names come from the registry in `Sources/DiktatBench/main.swift`), `--manifest <file>`
+(default `<corpus>/manifest.jsonl`), `--kinds normal,short,long,technical,filler,silence`, `--runs N` (latency pools all runs).
+
+To benchmark your own recordings, use the same manifest format: one JSON object per line with `file` (relative to
+`--corpus`), `language` (`en` or `no`), `voice` (any label, e.g. `me`), `reference` (the words actually said), an optional
+`cleaned_reference` for filler clips, and `kind`. Convert audio to 16 kHz mono 16-bit WAV first:
+
+```bash
+ffmpeg -i memo.m4a -ac 1 -ar 16000 -c:a pcm_s16le ~/recordings/en/memo.wav
+swift run -c release DiktatBench --corpus ~/recordings --manifest ~/recordings/manifest.jsonl --out ~/recordings/out
+```
+
+Keep your recordings and transcripts out of the repository.
 
 Logs go to the unified log: `log stream --predicate 'subsystem == "local.diktat"'` (dictated text is redacted as `<private>`).
 Debug builds can render UI screenshots: launch with `DIKTAT_UI_SNAPSHOT_DIR=/some/dir` and post the distributed
