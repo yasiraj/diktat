@@ -9,5 +9,3 @@ enum Log {
     static let ui = Logger(subsystem: "local.diktat", category: "ui")
 }
 
-/// Step-by-step trace of every dictation, so failures can be diagnosed.
-func dlog(_ msg: String) { Log.app.info("\(msg, privacy: .private)") }

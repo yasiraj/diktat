@@ -6,24 +6,6 @@ import ServiceManagement
 
 enum PillState: Equatable { case idle, listening, handsFree, processing, done, failed }
 
-struct HistoryEntry: Identifiable, Hashable {
-    let id = UUID()
-    let time: Date
-    let app: String
-    let raw: String
-    let text: String
-    let audioSec: Double
-    let totalSec: Double
-    let language: String
-
-    var words: Int { text.split(whereSeparator: { $0.isWhitespace }).count }
-
-    var appName: String {
-        guard !app.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) else { return app }
-        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
-    }
-}
-
 /// Everything the UI shows. The AppDelegate drives the dictation flow and writes into this.
 @MainActor
 final class DiktatModel: ObservableObject {
@@ -95,22 +77,7 @@ final class DiktatModel: ObservableObject {
 
     // MARK: History & stats
 
-    func reloadHistory() {
-        guard let data = try? String(contentsOf: AppPaths.history, encoding: .utf8) else { history = []; return }
-        let iso = ISO8601DateFormatter()
-        history = data.split(whereSeparator: \.isNewline).compactMap { line in
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  let text = obj["cleaned"] as? String, !text.isEmpty else { return nil }
-            return HistoryEntry(
-                time: (obj["time"] as? String).flatMap(iso.date(from:)) ?? Date(),
-                app: obj["app"] as? String ?? "",
-                raw: obj["raw"] as? String ?? "",
-                text: text,
-                audioSec: obj["audioSec"] as? Double ?? 0,
-                totalSec: obj["totalSec"] as? Double ?? 0,
-                language: obj["lang"] as? String ?? "")
-        }.reversed()
-    }
+    func reloadHistory() { history = HistoryStore.standard.load() }
 
     var totalWords: Int { history.reduce(0) { $0 + $1.words } }
 

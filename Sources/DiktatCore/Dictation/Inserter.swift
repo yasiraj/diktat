@@ -57,7 +57,7 @@ final class PasteboardInserter: TextInserting {
 
     private let pasteboard: Pasteboarding
     private let sendPaste: () -> Void
-    private let schedule: (TimeInterval, @escaping @MainActor () -> Void) -> Void
+    private let schedule: MainScheduler
     private let trusted: () -> Bool
     /// How long the dictated text stays on the clipboard. The target app reads it asynchronously after
     /// ⌘V, so restoring too early would paste the user's old clipboard instead (slow Electron apps, VMs).
@@ -71,9 +71,7 @@ final class PasteboardInserter: TextInserting {
          restoreDelay: TimeInterval = 1.0,
          isTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
          sendPaste: @escaping () -> Void = PasteboardInserter.postCommandV,
-         schedule: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
-             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
-         }) {
+         schedule: @escaping MainScheduler = mainAfter) {
         self.pasteboard = pasteboard
         self.restoreDelay = restoreDelay
         self.trusted = isTrusted
