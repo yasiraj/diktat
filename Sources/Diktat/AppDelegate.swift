@@ -11,9 +11,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let recorder = Recorder()
     private var context = ScreenContext()
     private var busy = false
+    /// Physical hotkey state as reported by key events (the machine below decides what it means).
     private var keyIsDown = false
     private var pressedAt = Date()
     private var holdWatch: Timer?
+    /// Push-to-talk vs double-tap hands-free (see HotkeyStateMachine).
+    private var machine = HotkeyStateMachine()
+    private var deadlineTimer: Timer?
+    /// Main-thread view of "the mic was asked to record" (the recorder itself starts on a background queue).
+    private var micOn = false
     private var noticePanel: NSPanel?
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -44,7 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.handle(e) }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            MainActor.assumeIsolated { if self?.keyIsDown == true { self?.cancelDictation("key \(e.keyCode)") } }
+            MainActor.assumeIsolated { self?.feed(e.keyCode == 53 ? .escape : .otherKeyDown(e.keyCode), at: e.timestamp) }
+        }
+        // The stop button on the hands-free bar behaves like a tap of the hotkey.
+        model.stopHandsFree = { [weak self] in
+            self?.feed(.hotkeyDown)
+            self?.feed(.hotkeyUp)
         }
         NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
             MainActor.assumeIsolated { self?.handle(e) }
@@ -70,62 +81,125 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    // MARK: Hold-to-talk
+    // MARK: Hold-to-talk & hands-free
 
     private func handle(_ event: NSEvent) {
         let hotkey = model.hotkey
-        // Another modifier joined in (e.g. ⌃⌘) → it's a shortcut, not dictation.
-        if keyIsDown, !hotkey.keyCodes.contains(event.keyCode) { cancelDictation("modifier \(event.keyCode)"); return }
-        guard hotkey.keyCodes.contains(event.keyCode) else { return }
+        // Another modifier joined in (e.g. ⌃⌘) → a shortcut, not dictation.
+        guard hotkey.keyCodes.contains(event.keyCode) else {
+            if keyIsDown || machine.micOpen { feed(.otherKeyDown(event.keyCode), at: event.timestamp) }
+            return
+        }
         let down = event.modifierFlags.contains(hotkey.flag)
         dlog("hotkey keyCode=\(event.keyCode) down=\(down)")
-        if down && !keyIsDown { keyIsDown = true; startDictation() }
-        else if !down && keyIsDown { keyIsDown = false; stopDictation() }
+        if down && !keyIsDown { keyIsDown = true; feed(.hotkeyDown, at: event.timestamp) }
+        else if !down && keyIsDown { keyIsDown = false; feed(.hotkeyUp, at: event.timestamp) }
     }
 
-    private func startDictation() {
-        guard !busy else { dlog("start ignored: busy"); return }
-        let t = Date()
-        context = ContextReader.capture()
-        dlog("context app=\(context.bundleID) before=\(context.before.count)ch secure=\(context.isSecure) took=\(Int(Date().timeIntervalSince(t)*1000))ms")
-        if context.isSecure { flashPill(.failed); return }
-        do {
-            model.resetLevels()
-            try recorder.start()
-            pressedAt = Date()
-            dlog("recording started")
-            watchHotkeyRelease()
-            pill.reposition()
-            model.pill = .listening
-            statusItem.button?.image = MenuBarGlyph.image(active: true)
-            if model.sounds { NSSound(named: "Tink")?.play() }
-        } catch {
-            notify("Microphone error: \(error.localizedDescription)")
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Run one input through the gesture state machine and carry out what it decides.
+    /// Key events pass their own timestamp (same clock as `now`), so a busy main thread can't distort tap timing.
+    private func feed(_ event: HotkeyStateMachine.Event, at time: TimeInterval? = nil) {
+        let actions = machine.handle(event, at: time ?? now)
+        for action in actions { perform(action) }
+        scheduleDeadline()
+    }
+
+    /// Wake the machine exactly when one of its timers (hold confirm, double-tap window, max length) is due.
+    private func scheduleDeadline() {
+        deadlineTimer?.invalidate()
+        guard let due = machine.nextDeadline else { return }
+        deadlineTimer = Timer.scheduledTimer(withTimeInterval: max(0, due - now) + 0.005, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.feed(.tick) }
         }
     }
 
-    /// A regular key was pressed while holding the hotkey (e.g. ⌃C) → discard the recording.
-    private func cancelDictation(_ reason: String) {
-        keyIsDown = false
-        guard recorder.isRecording else { return }
-        dlog("cancelled: \(reason)")
+    private func perform(_ action: HotkeyStateMachine.Action) {
+        switch action {
+        case .startRecording: startRecording()
+        case .showListening: showListening()
+        case .enterHandsFree: enterHandsFree()
+        case .stopAndTranscribe: stopDictation()
+        case .cancelRecording: cancelDictation()
+        case .maxLengthReached: dlog("max length reached")
+        }
+    }
+
+    /// Mic opens on every press (so no words are clipped); the bar only appears once it's a real hold or a double-tap.
+    private func startRecording() {
+        let t = Date()
+        context = ContextReader.capture()
+        dlog("context app=\(context.bundleID) before=\(context.before.count)ch secure=\(context.isSecure) took=\(Int(Date().timeIntervalSince(t)*1000))ms")
+        if context.isSecure {
+            flashPill(.failed)
+            DispatchQueue.main.async { [weak self] in self?.feed(.escape) }
+            return
+        }
+        model.resetLevels()
+        pressedAt = Date()
+        micOn = true
+        recorder.startAsync { [weak self] error in
+            guard let self else { return }
+            if let error {
+                self.notify("Microphone error: \(error.localizedDescription)")
+                self.feed(.escape)
+                return
+            }
+            dlog("recording started (\(Int(Date().timeIntervalSince(self.pressedAt) * 1000)) ms)")
+        }
+        watchHotkeyRelease()
+    }
+
+    private func showListening() {
+        pill.reposition()
+        model.pill = .listening
+        statusItem.button?.image = MenuBarGlyph.image(active: true)
+        if model.sounds { NSSound(named: "Tink")?.play() }
+    }
+
+    private func enterHandsFree() {
+        dlog("hands-free on")
+        pill.reposition()
+        model.handsFreeSince = Date()
+        model.pill = .handsFree
+        statusItem.button?.image = MenuBarGlyph.image(active: true)
+        if model.sounds { NSSound(named: "Pop")?.play() }
+    }
+
+    /// Esc, a ⌃-shortcut, a lone tap, or a password field → discard the recording.
+    private func cancelDictation() {
+        model.handsFreeSince = nil
+        guard micOn else { if model.pill != .failed { model.pill = .idle }; return }
+        micOn = false
+        dlog("cancelled")
         _ = recorder.stop()
-        model.pill = .idle
+        if model.pill != .failed { model.pill = .idle }
         statusItem.button?.image = MenuBarGlyph.image()
     }
 
     private func stopDictation() {
-        guard recorder.isRecording else { return }
+        let wasHandsFree = model.pill == .handsFree
+        model.handsFreeSince = nil
+        guard micOn else { finishProcessing(); return }
+        micOn = false
         let samples = recorder.stop()
         statusItem.button?.image = MenuBarGlyph.image()
         let held = Date().timeIntervalSince(pressedAt)
         let rms = Recorder.rms(samples)
-        dlog("recording stopped held=\(String(format: "%.2f", held))s samples=\(samples.count) rms=\(String(format: "%.4f", rms))")
-        guard held > 0.35, rms > 0.002 else { dlog("discarded: too short or silent"); model.pill = .idle; return }
+        dlog("recording stopped held=\(String(format: "%.2f", held))s samples=\(samples.count) rms=\(String(format: "%.4f", rms)) handsFree=\(wasHandsFree)")
+        guard held > 0.35, rms > 0.002 else {
+            dlog("discarded: too short or silent")
+            model.pill = .idle
+            finishProcessing()
+            return
+        }
 
         busy = true
         model.pill = .processing
-        let ctx = context
+        // Insert where the cursor is *now* — after a long hands-free session you may have switched apps.
+        let atStop = ContextReader.capture()
+        let ctx = atStop.isSecure ? context : atStop
         let lang = model.language
         let useAI = model.aiCleanup
         // Feed whisper your dictionary + the words near the cursor so it spells names your way.
@@ -133,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
 
         Task { @MainActor in
-            defer { self.busy = false }
+            defer { self.busy = false; self.finishProcessing() }
             do {
                 let started = Date()
                 let raw = try await Transcriber.transcribe(samples: samples, language: lang, prompt: prompt)
@@ -145,7 +219,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if useAI, !cleaned.isEmpty { cleaned = await Cleaner.clean(cleaned, context: ctx) }
                 guard !cleaned.isEmpty else { self.model.pill = .idle; return }
                 let final = Inserter.fitToCursor(cleaned, context: ctx)
-                if AXIsProcessTrusted() {
+                if atStop.isSecure {
+                    // Never type dictation into a password field.
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(final, forType: .string)
+                    dlog("password field focused at stop; copied to clipboard instead")
+                    self.flashPill(.failed)
+                } else if AXIsProcessTrusted() {
                     Inserter.insert(final)
                     dlog("pasted: \(final)")
                     self.flashPill(.done)
@@ -167,6 +247,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Tell the state machine transcription is over, so the hotkey works again.
+    private func finishProcessing() {
+        DispatchQueue.main.async { [weak self] in self?.feed(.processingFinished) }
+    }
+
     private func flashPill(_ state: PillState) {
         model.pill = state
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
@@ -183,16 +268,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.bool(forKey: "disableReleasePolling") { return }
         holdWatch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] t in
             MainActor.assumeIsolated {
-                guard let self, self.recorder.isRecording else { t.invalidate(); return }
+                guard let self, self.micOn else { t.invalidate(); return }
                 let held = CGEventSource.flagsState(.combinedSessionState).contains(self.model.hotkey.cgFlag)
                 if !held, self.keyIsDown {
                     dlog("release detected by polling")
                     self.keyIsDown = false
-                    self.stopDictation()
-                } else if Date().timeIntervalSince(self.pressedAt) > 120 {
-                    dlog("max length reached")
-                    self.keyIsDown = false
-                    self.stopDictation()
+                    self.feed(.hotkeyUp)
                 }
             }
         }
@@ -204,6 +285,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dir = URL(fileURLWithPath: "/tmp/diktat-ui")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         func save(_ view: NSView, _ name: String) {
+            if view is PillHostingView {
+                // Plain SwiftUI content: draw the view hierarchy directly.
+                view.layoutSubtreeIfNeeded()
+                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name + ".png"))
+                dlog("snapshot \(name) pill=\(self.model.pill) slot=\(self.model.barSlot.rawValue)")
+                return
+            }
             // Render the window's layer tree (cacheDisplay skips SwiftUI scroll content).
             let target: NSView = view.window.flatMap { $0.contentView?.superview } ?? view
             target.wantsLayer = true
@@ -229,10 +319,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             steps.append((0.6, { if let v = self.mainWindow.window?.contentView { save(v, "window-\(s.rawValue.lowercased())") } }))
         }
         let saved = model.pill
-        for (state, name) in [(PillState.idle, "idle"), (.listening, "listening"), (.processing, "processing"), (.done, "done")] {
+        for (state, name) in [(PillState.idle, "idle"), (.listening, "listening"), (.handsFree, "handsfree"), (.processing, "processing"), (.done, "done")] {
             steps.append((0.0, {
                 self.model.pill = state
-                if state == .listening { self.model.levels = [0.35, 0.7, 1, 0.6, 0.3] }
+                if state == .listening || state == .handsFree { self.model.levels = [0.35, 0.7, 1, 0.6, 0.3] }
+                if state == .handsFree { self.model.handsFreeSince = Date().addingTimeInterval(-42) }
             }))
             steps.append((0.7, { if let v = self.pill.panel.contentView { save(v, "pill-\(name)") } }))
         }
@@ -246,11 +337,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.mainWindow.window?.center()
             dlog("ui snapshot written to /tmp/diktat-ui")
         }))
-        var delay = 0.0
-        for (d, f) in steps {
-            delay += d
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { f() }
+        // Run steps one after another, each `d` seconds after the previous one finished, so the UI can redraw in between.
+        func run(_ i: Int) {
+            guard i < steps.count else { return }
+            let (d, f) = steps[i]
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(d, 0.05)) { f(); run(i + 1) }
         }
+        run(0)
     }
 
     // MARK: Menu

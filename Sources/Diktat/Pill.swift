@@ -1,18 +1,79 @@
 import SwiftUI
 import AppKit
 
-/// The floating bar at the bottom-center of the screen. A borderless, non-activating panel that
-/// never takes focus and ignores the mouse, so it can't interfere with the app you're typing in.
+/// Where the floating bar rests. Like Willow Voice: four corners, top & bottom center, and the middle of each side.
+enum BarSlot: String, CaseIterable, Identifiable {
+    case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
+    var id: String { rawValue }
+
+    enum Column { case left, center, right }
+    enum Row { case top, middle, bottom }
+
+    var column: Column {
+        switch self {
+        case .topLeft, .left, .bottomLeft: .left
+        case .top, .bottom: .center
+        case .topRight, .right, .bottomRight: .right
+        }
+    }
+    var row: Row {
+        switch self {
+        case .topLeft, .top, .topRight: .top
+        case .left, .right: .middle
+        case .bottomLeft, .bottom, .bottomRight: .bottom
+        }
+    }
+    var title: String {
+        switch self {
+        case .topLeft: "Top left"
+        case .top: "Top center"
+        case .topRight: "Top right"
+        case .left: "Left side"
+        case .right: "Right side"
+        case .bottomLeft: "Bottom left"
+        case .bottom: "Bottom center"
+        case .bottomRight: "Bottom right"
+        }
+    }
+
+    /// The bar hugs the screen edge it sits against and grows away from it.
+    var alignment: Alignment {
+        Alignment(horizontal: column == .left ? .leading : column == .right ? .trailing : .center,
+                  vertical: row == .top ? .top : row == .bottom ? .bottom : .center)
+    }
+    var anchor: UnitPoint {
+        UnitPoint(x: column == .left ? 0 : column == .right ? 1 : 0.5,
+                  y: row == .top ? 0 : row == .bottom ? 1 : 0.5)
+    }
+    var insets: EdgeInsets {
+        let p = PillController.pad
+        return EdgeInsets(top: row == .top ? p : 0, leading: column == .left ? p : 0,
+                          bottom: row == .bottom ? p : 0, trailing: column == .right ? p : 0)
+    }
+}
+
+/// The floating bar. A borderless, non-activating panel that never takes focus and ignores the mouse,
+/// so it can't interfere with the app you're typing in — except while you hover it (language chip, drag
+/// to move) or press its stop button in hands-free mode.
 @MainActor
 final class PillController {
+    nonisolated static let size = NSSize(width: 360, height: 96)
+    /// Space between the bar and the panel edge it's aligned to.
+    nonisolated static let pad: CGFloat = 10
+    /// Space between the bar and the screen edge.
+    nonisolated static let edgeGap: CGFloat = 14
+
     let panel: NSPanel
-    private let size = NSSize(width: 360, height: 96)
+    private let size = PillController.size
     private let model: DiktatModel
     private var hoverTimer: Timer?
+    private var slotObserver: Any?
+    private var overlays: [SlotOverlayWindow] = []
+    private var grabOffset = NSPoint.zero
 
     init(model: DiktatModel) {
         self.model = model
-        panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+        panel = NSPanel(contentRect: NSRect(origin: .zero, size: PillController.size),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.level = .statusBar
@@ -22,8 +83,12 @@ final class PillController {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
-        let host = NSHostingView(rootView: PillView(model: model))
+        let host = PillHostingView(rootView: PillView(model: model))
         host.frame = NSRect(origin: .zero, size: size)
+        host.canDrag = { [weak model] in model?.pill == .idle && model?.barHovered == true }
+        host.onDragBegan = { [weak self] p in self?.dragBegan(at: p) }
+        host.onDragMoved = { [weak self] p in self?.dragMoved(to: p) }
+        host.onDragEnded = { [weak self] p in self?.dragEnded(at: p) }
         panel.contentView = host
         reposition()
         panel.orderFrontRegardless()
@@ -32,25 +97,78 @@ final class PillController {
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reposition() }
         }
+        // Picking a position in Settings moves the bar right away.
+        slotObserver = model.$barSlot.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.reposition(animated: true) }
+        }
 
-        // The panel ignores the mouse (so it never blocks clicks) until the pointer is over the idle bar.
+        // The panel ignores the mouse (so it never blocks clicks) until the pointer is over the bar.
         hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateHover() }
         }
     }
 
+    // MARK: Geometry
+
+    /// Panel origin that puts the bar `edgeGap` from the screen edges for `slot`.
+    static func origin(for slot: BarSlot, in vf: NSRect) -> NSPoint {
+        let s = size, inset = edgeGap - pad
+        let x: CGFloat = switch slot.column {
+        case .left: vf.minX + inset
+        case .center: vf.midX - s.width / 2
+        case .right: vf.maxX - inset - s.width
+        }
+        let y: CGFloat = switch slot.row {
+        case .bottom: vf.minY + inset
+        case .middle: vf.midY - s.height / 2
+        case .top: vf.maxY - inset - s.height
+        }
+        return NSPoint(x: x, y: y)
+    }
+
+    /// Screen rect of a bar of `barSize` inside a panel at `frame`, aligned like PillView aligns it.
+    static func barRect(_ barSize: NSSize, slot: BarSlot, panelFrame f: NSRect) -> NSRect {
+        let x: CGFloat = switch slot.column {
+        case .left: f.minX + pad
+        case .center: f.midX - barSize.width / 2
+        case .right: f.maxX - pad - barSize.width
+        }
+        let y: CGFloat = switch slot.row {
+        case .bottom: f.minY + pad
+        case .middle: f.midY - barSize.height / 2
+        case .top: f.maxY - pad - barSize.height
+        }
+        return NSRect(x: x, y: y, width: barSize.width, height: barSize.height)
+    }
+
+    private func barRect(_ barSize: NSSize) -> NSRect {
+        PillController.barRect(barSize, slot: model.barSlot, panelFrame: panel.frame)
+    }
+
+    private static func screen(at point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
+    }
+
+    // MARK: Hover
+
     private func updateHover() {
-        if model.snapshotting { return }
-        guard model.pill == .idle, model.showIdleBar else {
-            if model.barHovered { setHovered(false) }
+        if model.snapshotting || model.draggingBar { return }
+        let p = NSEvent.mouseLocation
+        // Hands-free: the bar is clickable (stop button) while the mouse is over it.
+        if model.pill == .handsFree {
+            let over = barRect(NSSize(width: 250, height: 46)).insetBy(dx: -6, dy: -8).contains(p)
+            if panel.ignoresMouseEvents == over { panel.ignoresMouseEvents = !over }
             return
         }
-        let p = NSEvent.mouseLocation
-        let f = panel.frame
+        guard model.pill == .idle, model.showIdleBar else {
+            if model.barHovered { setHovered(false) }
+            if !panel.ignoresMouseEvents { panel.ignoresMouseEvents = true }
+            return
+        }
         // Small target to enter (around the thin line), generous area to stay in (the expanded capsule).
         let zone = model.barHovered
-            ? NSRect(x: f.midX - 130, y: f.minY, width: 260, height: 62)
-            : NSRect(x: f.midX - 45, y: f.minY, width: 90, height: 28)
+            ? barRect(NSSize(width: 260, height: 34)).insetBy(dx: 0, dy: -12)
+            : barRect(NSSize(width: 90, height: 14)).insetBy(dx: 0, dy: -8)
         let inside = zone.contains(p)
         if inside != model.barHovered { setHovered(inside) }
     }
@@ -60,13 +178,179 @@ final class PillController {
         panel.ignoresMouseEvents = !hovered
     }
 
-    /// Follow the screen with the mouse (the one you're working on).
-    func reposition() {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        guard let frame = screen?.visibleFrame else { return }
-        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY + 4))
+    /// Put the bar in its saved slot on the screen you're working on (the one with the mouse).
+    func reposition(animated: Bool = false) {
+        guard !model.draggingBar, let vf = PillController.screen(at: NSEvent.mouseLocation)?.visibleFrame else { return }
+        let target = NSRect(origin: PillController.origin(for: model.barSlot, in: vf), size: size)
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.28
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(target, display: true)
+            }
+        } else {
+            panel.setFrame(target, display: true)
+        }
         panel.orderFrontRegardless()
+    }
+
+    // MARK: Drag to move
+
+    private func dragBegan(at mouse: NSPoint) {
+        model.draggingBar = true
+        grabOffset = NSPoint(x: mouse.x - panel.frame.minX, y: mouse.y - panel.frame.minY)
+        overlays = NSScreen.screens.map { SlotOverlayWindow(screen: $0) }
+        overlays.forEach { $0.orderFrontRegardless() }
+        panel.orderFrontRegardless()
+        dragMoved(to: mouse)
+    }
+
+    private func dragMoved(to mouse: NSPoint) {
+        panel.setFrameOrigin(NSPoint(x: mouse.x - grabOffset.x, y: mouse.y - grabOffset.y))
+        let screen = PillController.screen(at: mouse)
+        let target = nearestSlot(to: mouse, on: screen)
+        for o in overlays { o.highlight(o.targetScreen == screen ? target : nil) }
+    }
+
+    private func dragEnded(at mouse: NSPoint) {
+        let screen = PillController.screen(at: mouse)
+        let slot = nearestSlot(to: mouse, on: screen)
+        overlays.forEach { $0.close() }
+        overlays = []
+        model.draggingBar = false
+        dlog("bar moved to \(slot.rawValue)")
+        if model.barSlot != slot { model.barSlot = slot } else { reposition(animated: true) }
+        // `barSlot` observer animates the move; make sure it lands on the screen where it was dropped.
+        if let vf = screen?.visibleFrame {
+            let target = NSRect(origin: PillController.origin(for: slot, in: vf), size: size)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.28
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(target, display: true)
+            }
+        }
+    }
+
+    /// The slot whose ghost is closest to the pointer.
+    private func nearestSlot(to mouse: NSPoint, on screen: NSScreen?) -> BarSlot {
+        guard let vf = screen?.visibleFrame else { return model.barSlot }
+        return BarSlot.allCases.min { a, b in
+            let ra = SlotOverlayWindow.ghostRect(for: a, in: vf), rb = SlotOverlayWindow.ghostRect(for: b, in: vf)
+            return hypot(ra.midX - mouse.x, ra.midY - mouse.y) < hypot(rb.midX - mouse.x, rb.midY - mouse.y)
+        } ?? model.barSlot
+    }
+}
+
+/// Hosting view that turns a press-and-drag on the hovered bar into a move, while plain clicks still reach
+/// SwiftUI (so the EN/NO chip keeps working). Never activates the app.
+final class PillHostingView: NSHostingView<PillView> {
+    var canDrag: () -> Bool = { false }
+    var onDragBegan: ((NSPoint) -> Void)?
+    var onDragMoved: ((NSPoint) -> Void)?
+    var onDragEnded: ((NSPoint) -> Void)?
+    private var pressPoint: NSPoint?
+    private var dragging = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        pressPoint = canDrag() ? NSEvent.mouseLocation : nil
+        dragging = false
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = pressPoint else { return super.mouseDragged(with: event) }
+        let p = NSEvent.mouseLocation
+        if !dragging {
+            guard hypot(p.x - start.x, p.y - start.y) > 4 else { return super.mouseDragged(with: event) }
+            dragging = true
+            NSCursor.closedHand.push()
+            onDragBegan?(start)
+        }
+        onDragMoved?(p)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if dragging {
+            dragging = false
+            pressPoint = nil
+            NSCursor.pop()
+            onDragEnded?(NSEvent.mouseLocation)
+        } else {
+            pressPoint = nil
+            super.mouseUp(with: event)
+        }
+    }
+}
+
+/// Full-screen, click-through layer shown while dragging: dims the screen a little and draws a dashed
+/// outline at every place the bar can snap to, filling the one it will land in.
+@MainActor
+final class SlotOverlayWindow: NSWindow {
+    let targetScreen: NSScreen
+    private let canvas: SlotCanvas
+
+    static let ghostSize = NSSize(width: 118, height: 30)
+
+    static func ghostRect(for slot: BarSlot, in vf: NSRect) -> NSRect {
+        let panel = NSRect(origin: PillController.origin(for: slot, in: vf), size: PillController.size)
+        return PillController.barRect(ghostSize, slot: slot, panelFrame: panel)
+    }
+
+    init(screen: NSScreen) {
+        targetScreen = screen
+        canvas = SlotCanvas(frame: NSRect(origin: .zero, size: screen.frame.size))
+        super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        ignoresMouseEvents = true
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        isReleasedWhenClosed = false
+        canvas.screenFrame = screen.frame
+        canvas.slots = BarSlot.allCases.map { ($0, SlotOverlayWindow.ghostRect(for: $0, in: screen.visibleFrame)) }
+        contentView = canvas
+        setFrame(screen.frame, display: false)
+    }
+
+    func highlight(_ slot: BarSlot?) {
+        guard canvas.highlight != slot else { return }
+        canvas.highlight = slot
+        canvas.needsDisplay = true
+    }
+}
+
+final class SlotCanvas: NSView {
+    var screenFrame = NSRect.zero
+    var slots: [(BarSlot, NSRect)] = []
+    var highlight: BarSlot?
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.14).setFill()
+        bounds.fill()
+        let coral = NSColor(red: 1, green: 0.416, blue: 0.302, alpha: 1)
+        for (slot, rect) in slots {
+            let r = rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
+            let path = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
+            if slot == highlight {
+                coral.withAlphaComponent(0.25).setFill()
+                path.fill()
+                coral.setStroke()
+                path.lineWidth = 2
+                path.stroke()
+            } else {
+                NSColor.white.withAlphaComponent(0.10).setFill()
+                path.fill()
+                NSColor.white.withAlphaComponent(0.85).setStroke()
+                path.lineWidth = 1.6
+                path.setLineDash([5, 4], count: 2, phase: 0)
+                path.stroke()
+            }
+        }
     }
 }
 
@@ -74,10 +358,10 @@ struct PillView: View {
     @ObservedObject var model: DiktatModel
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: model.barSlot.alignment) {
             Color.clear
             content
-                .padding(.bottom, 10)
+                .padding(model.barSlot.insets)
         }
         .frame(width: 360, height: 96)
         .animation(.spring(response: 0.34, dampingFraction: 0.78), value: model.pill)
@@ -89,19 +373,34 @@ struct PillView: View {
         case .idle:
             if model.showIdleBar && model.barHovered {
                 HoverBar(model: model)
-                    .transition(.scale(scale: 0.4, anchor: .bottom).combined(with: .opacity))
+                    .transition(.scale(scale: 0.4, anchor: model.barSlot.anchor).combined(with: .opacity))
             } else if model.showIdleBar {
                 Capsule()
                     .fill(Theme.bar.opacity(0.78))
                     .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
                     .frame(width: 40, height: 7)
                     .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
-                    .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: .bottom)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: model.barSlot.anchor)))
             }
         case .listening:
             capsule {
                 Waveform(levels: model.levels)
                 label("Listening…")
+            }
+        case .handsFree:
+            capsule(horizontal: 6) {
+                Waveform(levels: model.levels).padding(.leading, 10)
+                HandsFreeTimer(since: model.handsFreeSince ?? Date())
+                Button { model.stopHandsFree?() } label: {
+                    ZStack {
+                        Circle().fill(Theme.accent)
+                        RoundedRectangle(cornerRadius: 2.5).fill(.white).frame(width: 10, height: 10)
+                    }
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Stop and insert (or tap ⌃ again)")
             }
         case .processing:
             capsule {
@@ -144,7 +443,7 @@ struct PillView: View {
                     .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
                     .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
             )
-            .transition(.asymmetric(insertion: .scale(scale: 0.5, anchor: .bottom).combined(with: .opacity),
+            .transition(.asymmetric(insertion: .scale(scale: 0.5, anchor: model.barSlot.anchor).combined(with: .opacity),
                                     removal: .opacity))
     }
 }
@@ -195,6 +494,20 @@ struct HoverBar: View {
                 .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
                 .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
         )
+    }
+}
+
+/// Elapsed time on the hands-free bar, e.g. 0:42.
+struct HandsFreeTimer: View {
+    let since: Date
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let s = max(0, Int(ctx.date.timeIntervalSince(since)))
+            Text(String(format: "%d:%02d", s / 60, s % 60))
+                .font(.system(size: 14, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.92))
+                .frame(minWidth: 40)
+        }
     }
 }
 

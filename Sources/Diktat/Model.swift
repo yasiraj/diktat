@@ -4,7 +4,7 @@ import AVFoundation
 import ApplicationServices
 import ServiceManagement
 
-enum PillState: Equatable { case idle, listening, processing, done, failed }
+enum PillState: Equatable { case idle, listening, handsFree, processing, done, failed }
 
 struct HistoryEntry: Identifiable, Hashable {
     let id = UUID()
@@ -33,11 +33,21 @@ final class DiktatModel: ObservableObject {
     // Live dictation state for the floating bar.
     @Published var pill: PillState = .idle
     @Published var levels: [CGFloat] = Array(repeating: 0.08, count: 5)
+    /// When hands-free (double-tap) recording started; drives the timer on the bar.
+    @Published var handsFreeSince: Date?
+    /// Set by the AppDelegate: the bar's stop button calls this.
+    var stopHandsFree: (() -> Void)?
 
     @Published var history: [HistoryEntry] = []
     @Published var snapshotting = false
     /// Mouse is over the idle bar → show the hover capsule with the language chip.
     @Published var barHovered = false
+    /// Where the floating bar rests (drag it, or pick in Settings). Stored as "barPosition".
+    @Published var barSlot: BarSlot = BarSlot(rawValue: UserDefaults.standard.string(forKey: "barPosition") ?? "") ?? .bottom {
+        didSet { UserDefaults.standard.set(barSlot.rawValue, forKey: "barPosition") }
+    }
+    /// True while the bar is being dragged (hover tracking pauses).
+    @Published var draggingBar = false
     @Published var vocabulary: [String] = []
     @Published var accessibilityOK = AXIsProcessTrusted()
     @Published var microphoneOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized

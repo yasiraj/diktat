@@ -550,7 +550,13 @@ struct SettingsView: View {
             }
 
             SettingsGroup(title: "Appearance & sound") {
-                SettingRow(title: "Show bar when idle", detail: "A small line at the bottom of the screen") {
+                SettingRow(title: "Bar position", detail: "Or hover the bar and drag it anywhere") {
+                    Picker("", selection: $model.barSlot) {
+                        ForEach(BarSlot.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden().frame(width: 170)
+                }
+                SettingRow(title: "Show bar when idle", detail: "A small line on the edge of the screen") {
                     Toggle("", isOn: $model.showIdleBar).toggleStyle(.switch).tint(Theme.accent).labelsHidden()
                 }
                 SettingRow(title: "Sounds", detail: "Soft tick when recording starts") {

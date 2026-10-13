@@ -6,12 +6,26 @@ final class Recorder {
     private var samples: [Float] = []
     private let lock = NSLock()
     private(set) var isRecording = false
+    /// Starting the audio engine can take seconds (e.g. Bluetooth mics waking up), so it never runs on the main thread.
+    private let queue = DispatchQueue(label: "diktat.recorder")
     /// Live mic level (RMS of each buffer) for the waveform. Called on the audio thread.
     var onLevel: ((Float) -> Void)?
 
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
-    func start() throws {
+    /// Starts recording off the main thread; `completion` runs on the main queue with an error if it failed.
+    func startAsync(_ completion: @escaping (Error?) -> Void) {
+        queue.async {
+            do {
+                try self.start()
+                DispatchQueue.main.async { completion(nil) }
+            } catch {
+                DispatchQueue.main.async { completion(error) }
+            }
+        }
+    }
+
+    private func start() throws {
         guard !isRecording else { return }
         lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
 
@@ -48,8 +62,15 @@ final class Recorder {
         isRecording = true
     }
 
-    /// Stops recording and returns the captured samples.
+    /// Stops recording and returns the captured samples (waits for a start still in progress).
     func stop() -> [Float] {
+        queue.sync { stopNow() }
+    }
+
+    /// True from the moment a start is requested until stop — safe to read on the main thread.
+    var isActive: Bool { queue.sync { isRecording } }
+
+    private func stopNow() -> [Float] {
         guard isRecording else { return [] }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

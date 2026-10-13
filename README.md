@@ -5,15 +5,18 @@
 Hold <kbd>⌃ Control</kbd>, speak, let go. Clean text appears wherever your cursor is.</p>
 
 <p align="center">
-  <img src="design/screens/pill-listening.png" width="360" alt="Listening">
-  <img src="design/screens/pill-hover.png" width="360" alt="Hover to switch language">
+  <img src="design/screens/pill-listening.png" width="270" alt="Listening">
+  <img src="design/screens/pill-handsfree.png" width="270" alt="Hands-free">
+  <img src="design/screens/pill-hover.png" width="270" alt="Hover to switch language">
 </p>
 
 ![Home](design/screens/window-home.png)
 
 ## Features
 - **Hold-to-talk anywhere** — Control (or Fn / Right ⌥ / Right ⌘). Pressing another key while holding cancels, so ⌃C etc. still work.
+- **Hands-free** — double-tap <kbd>⌃</kbd> and talk without holding anything. Tap <kbd>⌃</kbd> again (or click ■) to insert, <kbd>Esc</kbd> to cancel. The bar shows a live timer; text goes wherever your cursor is when you stop. Auto-stops after 10 minutes.
 - **Floating bar** — thin line when idle; live coral waveform while listening; ✓ when inserted. Hover it to switch **EN ↔ NO**.
+- **Put the bar anywhere** — hover it and drag: dashed outlines show the 8 spots it snaps to (corners, top & bottom center, left & right side). Or pick a spot in Settings.
 - **100% local speech-to-text** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp):
   - English / Auto → OpenAI Whisper small
   - Norsk → [NbAiLab nb-whisper-small](https://huggingface.co/NbAiLab/nb-whisper-small) (much better Norwegian)
@@ -44,7 +47,7 @@ Then allow **Microphone** and **Accessibility** (System Settings → Privacy & S
 The app is ad-hoc signed with a fixed identity, so the permissions survive rebuilds.
 
 ## How it works
-1. **Hotkey** – a global `flagsChanged` monitor, plus polling of the hardware key state so a lost key-up can never leave the mic on.
+1. **Hotkey** – a global `flagsChanged` monitor feeds `HotkeyStateMachine` (hold = push-to-talk, double-tap within 0.35 s = hands-free, tap = stop, Esc = cancel), using the events' own timestamps; the mic opens on the first press so no words are clipped. Polling the hardware key state means a lost key-up can never leave the mic on.
 2. **Context** – `AXFocusedUIElement` → value, selected range, ~800 chars before / 200 after the cursor.
 3. **Speech-to-text** – 16 kHz mono WAV → `whisper-cli`, prompted with your dictionary + the text before the cursor.
 4. **Cleanup** – `RuleCleaner` (deterministic, ~0.2 ms).
@@ -54,16 +57,18 @@ The app is ad-hoc signed with a fixed identity, so the permissions survive rebui
 | Path | What |
 |---|---|
 | `Sources/Diktat/AppDelegate.swift` | Dictation flow, hotkey, menu bar |
-| `Sources/Diktat/Pill.swift` | Floating bar (states, waveform, hover language chip) |
+| `Sources/Diktat/Pill.swift` | Floating bar (states, waveform, hover language chip, drag-to-snap positions) |
+| `Sources/Diktat/HotkeyStateMachine.swift` | Push-to-talk / double-tap hands-free gestures (pure, tested) |
 | `Sources/Diktat/MainWindow.swift` | Home, History, Dictionary, Settings |
 | `Sources/Diktat/Theme.swift` | Palette, logo (drawn in SwiftUI), icon renderer |
 | `Sources/Diktat/Recorder.swift` · `Transcriber.swift` · `RuleCleaner.swift` · `Context.swift` · `Inserter.swift` | Audio, whisper.cpp, cleanup, AX context, paste |
-| `Tests/rulecleaner_test.swift` | Cleaner tests (no Xcode needed) |
+| `Tests/rulecleaner_test.swift` · `Tests/hotkey_test.swift` | Cleaner and hotkey tests (no Xcode needed) |
 | `design/` | Logo, concept board, screenshots |
 
-Run the cleaner tests:
+Run the tests:
 ```bash
 swiftc -parse-as-library -o /tmp/rctest Sources/Diktat/Context.swift Sources/Diktat/RuleCleaner.swift Tests/rulecleaner_test.swift && /tmp/rctest
+swiftc -parse-as-library -o /tmp/hktest Sources/Diktat/HotkeyStateMachine.swift Tests/hotkey_test.swift && /tmp/hktest
 ```
 
 ## Privacy
