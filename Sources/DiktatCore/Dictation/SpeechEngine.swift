@@ -1,27 +1,61 @@
 import Foundation
 
-/// Turns recorded audio into raw text. The app talks to this and never to a concrete engine, so another
-/// engine (e.g. whisper.cpp embedded in-process) can replace the subprocess one in `SpeechEngines`.
+/// Turns recorded audio into raw text. The app talks to this and never to a concrete engine, so the engine
+/// can change (in-process whisper.cpp now, the whisper-cli subprocess as a fallback) without touching the app.
 protocol SpeechEngine: Sendable {
     /// `samples` are 16 kHz mono floats; `language` is "en", "no" or "auto"; `prompt` biases spelling
     /// (personal dictionary + text near the cursor). Returns trimmed text, "" for silence or noise.
     func transcribe(samples: [Float], language: String, prompt: String) async throws -> String
+    /// Gets whatever `language` needs ready (e.g. loads its model) before the first dictation.
+    func prewarm(language: String) async
+}
+
+extension SpeechEngine {
+    func prewarm(language: String) async {}
 }
 
 enum SpeechEngines {
-    /// The one place the app chooses its engine.
-    static func makeDefault() -> any SpeechEngine { WhisperCLIEngine() }
+    /// The one place the app chooses its engine: whisper.cpp in-process. If that engine's model won't load,
+    /// dictation falls back to whisper-cli, but only when it is installed; it isn't required.
+    static func makeDefault() -> any SpeechEngine {
+        let embedded = WhisperEmbeddedEngine()
+        guard let cli = WhisperCLIEngine.locateCLI() else { return embedded }
+        return FallbackSpeechEngine(primary: embedded, fallback: WhisperCLIEngine(cliPath: cli))
+    }
+}
+
+/// Transcribes with `primary`; if `primary` can't load or run its model, transcribes with `fallback` instead.
+struct FallbackSpeechEngine: SpeechEngine {
+    let primary: any SpeechEngine
+    let fallback: any SpeechEngine
+
+    func transcribe(samples: [Float], language: String, prompt: String) async throws -> String {
+        do {
+            return try await primary.transcribe(samples: samples, language: language, prompt: prompt)
+        } catch SpeechEngineError.modelLoadFailed, SpeechEngineError.inferenceFailed {
+            Log.dictation.error("embedded whisper failed; falling back to whisper-cli")
+            return try await fallback.transcribe(samples: samples, language: language, prompt: prompt)
+        }
+    }
+
+    func prewarm(language: String) async {
+        await primary.prewarm(language: language)
+    }
 }
 
 enum SpeechEngineError: LocalizedError, Equatable {
     case cliNotFound
     case modelMissing(String)
+    case modelLoadFailed(String)
+    case inferenceFailed(Int32)
     case processFailed(Int32)
 
     var errorDescription: String? {
         switch self {
-        case .cliNotFound: "whisper-cli not found. Run: brew install whisper-cpp"
-        case .modelMissing(let name): "Speech model missing: \(name). See README."
+        case .cliNotFound: "whisper-cli not found."
+        case .modelMissing(let name): "Speech model missing: \(name). Download it as described in the README."
+        case .modelLoadFailed(let name): "Couldn't load the speech model \(name). The file may be damaged; download it again."
+        case .inferenceFailed(let code): "Transcription failed (whisper.cpp error \(code))."
         case .processFailed(let status): "whisper-cli exited with \(status)"
         }
     }

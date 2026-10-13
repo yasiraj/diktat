@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ApplicationServices
+import Combine
 
 /// Wires the pieces together: menu bar, hotkey monitors → gesture machine → `DictationController`, and the
 /// controller's events → bar, menu-bar icon, sounds and notices.
@@ -8,11 +9,13 @@ import ApplicationServices
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = DiktatModel.shared
     private let recorder = Recorder()
+    private let engine: any SpeechEngine = SpeechEngines.makeDefault()
     private let notices = NoticePresenter()
     private var statusItem: NSStatusItem!
     private var pill: PillController!
     private var mainWindow: MainWindowController!
     private var dictation: DictationController!
+    private var languageWatch: AnyCancellable?
     /// Physical hotkey state as reported by key events (the machine below decides what it means).
     private var keyIsDown = false
     private var holdWatch: Timer?
@@ -34,12 +37,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = self.model
         dictation = DictationController(DictationDependencies(
             recorder: recorder,
-            engine: SpeechEngines.makeDefault(),
+            engine: engine,
             context: SystemContextProvider(),
             inserter: PasteboardInserter(),
             saveHistory: { HistoryStore.standard.append($0) },
             settings: { DictationSettings(language: model.language, aiCleanup: model.aiCleanup, vocabulary: model.vocabulary) }))
         dictation.onEvent = { [weak self] in self?.handle($0) }
+
+        // Load the model for the current language now, and again whenever the language changes, so the next
+        // dictation doesn't wait for a model load.
+        prewarm(model.language)
+        languageWatch = model.$language.dropFirst().removeDuplicates().sink { [weak self] in self?.prewarm($0) }
 
         DispatchQueue.global(qos: .utility).async { WhisperCLIEngine.removeStaleTempFiles() }
 
@@ -86,6 +94,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         mainWindow.show()
         return true
+    }
+
+    /// Model loads take seconds, so they run off the main thread.
+    private func prewarm(_ language: String) {
+        let engine = self.engine
+        Task.detached(priority: .utility) { await engine.prewarm(language: language) }
     }
 
     // MARK: Hold-to-talk & hands-free

@@ -213,7 +213,8 @@ final class Session {
         let s = Session()
         s.engine.result = .failure(SpeechEngineError.modelMissing("ggml-x.bin"))
         await s.dictate()
-        #expect(s.notices == ["Speech model missing: ggml-x.bin. See README."])
+        #expect(s.notices == [SpeechEngineError.modelMissing("ggml-x.bin").localizedDescription])
+        #expect(s.notices.first?.contains("README") == true)
     }
 
     @Test(arguments: ["", "um uh", "øh, ehm."])
