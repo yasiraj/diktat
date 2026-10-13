@@ -14,6 +14,15 @@ struct ScreenContext {
     var hasText: Bool { !before.isEmpty || !after.isEmpty || !selected.isEmpty }
 }
 
+/// Where the app learns what is around the cursor. Faked in tests.
+protocol ContextProviding {
+    func capture() -> ScreenContext
+}
+
+struct SystemContextProvider: ContextProviding {
+    func capture() -> ScreenContext { ContextReader.capture() }
+}
+
 enum ContextReader {
     static let beforeLimit = 800
     static let afterLimit = 200
@@ -37,29 +46,54 @@ enum ContextReader {
 
         let role: String = attr(focused, kAXRoleAttribute) ?? ""
         let subrole: String = attr(focused, kAXSubroleAttribute) ?? ""
-        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+        if isSecureField(role: role, subrole: subrole) {
             ctx.isSecure = true
             return ctx
         }
 
         ctx.selected = attr(focused, kAXSelectedTextAttribute) ?? ""
         guard let value: String = attr(focused, kAXValueAttribute) else { return ctx }
-        let ns = value as NSString
 
-        var cursor = ns.length
+        var cursor: Int?
         var selLen = 0
-        if let rangeValue: AXValue = attr(focused, kAXSelectedTextRangeAttribute) {
+        if let rangeValue = axValue(focused, kAXSelectedTextRangeAttribute) {
             var r = CFRange()
-            if AXValueGetValue(rangeValue, .cfRange, &r) {
-                cursor = max(0, min(r.location, ns.length))
-                selLen = max(0, min(r.length, ns.length - cursor))
-            }
+            if AXValueGetValue(rangeValue, .cfRange, &r) { cursor = r.location; selLen = r.length }
         }
-        let bStart = max(0, cursor - beforeLimit)
-        ctx.before = ns.substring(with: NSRange(location: bStart, length: cursor - bStart))
-        let aStart = cursor + selLen
-        ctx.after = ns.substring(with: NSRange(location: aStart, length: min(afterLimit, ns.length - aStart)))
+        (ctx.before, ctx.after) = surroundingText(of: value, cursor: cursor, selectionLength: selLen)
         return ctx
+    }
+
+    /// Password fields expose subrole AXSecureTextField (also in browsers). Their text is never read or logged.
+    /// Limitation: if the focus query times out we can't know, and the field is treated as ordinary.
+    static func isSecureField(role: String, subrole: String) -> Bool {
+        role == "AXSecureTextField" || subrole == "AXSecureTextField"
+    }
+
+    /// Up to `beforeLimit` UTF-16 units before the cursor and `afterLimit` after the selection, without
+    /// splitting an emoji or other composed character at either edge. A nil cursor means "at the end".
+    static func surroundingText(of value: String, cursor: Int?, selectionLength: Int = 0) -> (before: String, after: String) {
+        let ns = value as NSString
+        let cur = max(0, min(cursor ?? ns.length, ns.length))
+        let selLen = max(0, min(selectionLength, ns.length - cur))
+
+        var bStart = max(0, cur - beforeLimit)
+        if bStart > 0, bStart < ns.length { bStart = ns.rangeOfComposedCharacterSequence(at: bStart).location }
+        let before = ns.substring(with: NSRange(location: bStart, length: cur - bStart))
+
+        let aStart = cur + selLen
+        var aEnd = min(ns.length, aStart + afterLimit)
+        if aEnd < ns.length { aEnd = max(aStart, ns.rangeOfComposedCharacterSequence(at: aEnd).location) }
+        let after = ns.substring(with: NSRange(location: aStart, length: aEnd - aStart))
+        return (before, after)
+    }
+
+    /// AXValue needs a type check: a plain `as?` cast from CFTypeRef accepts any CF object.
+    private static func axValue(_ el: AXUIElement, _ name: String) -> AXValue? {
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success, let v,
+              CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        return (v as! AXValue)
     }
 
     private static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {

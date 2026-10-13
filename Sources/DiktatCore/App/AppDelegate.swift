@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pill: PillController!
     private var mainWindow: MainWindowController!
     private let recorder = Recorder()
+    private let inserter = PasteboardInserter()
     private var context = ScreenContext()
     private var busy = false
     /// Physical hotkey state as reported by key events (the machine below decides what it means).
@@ -226,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     dlog("password field focused at stop; copied to clipboard instead")
                     self.flashPill(.failed)
                 } else if AXIsProcessTrusted() {
-                    Inserter.insert(final)
+                    inserter.insert(final)
                     dlog("pasted: \(final)")
                     self.flashPill(.done)
                 } else {
