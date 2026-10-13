@@ -16,6 +16,12 @@ let package = Package(
             dependencies: ["DiktatCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Accuracy and latency benchmark over a labelled corpus (see README). Not run by `swift test`.
+        .executableTarget(
+            name: "DiktatBench",
+            dependencies: ["DiktatCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .testTarget(
             name: "DiktatTests",
             dependencies: ["DiktatCore"],

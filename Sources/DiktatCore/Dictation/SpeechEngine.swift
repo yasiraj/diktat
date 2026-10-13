@@ -2,7 +2,7 @@ import Foundation
 
 /// Turns recorded audio into raw text. The app talks to this and never to a concrete engine, so another
 /// engine (e.g. whisper.cpp embedded in-process) can replace the subprocess one in `SpeechEngines`.
-protocol SpeechEngine: Sendable {
+public protocol SpeechEngine: Sendable {
     /// `samples` are 16 kHz mono floats; `language` is "en", "no" or "auto"; `prompt` biases spelling
     /// (personal dictionary + text near the cursor). Returns trimmed text, "" for silence or noise.
     func transcribe(samples: [Float], language: String, prompt: String) async throws -> String

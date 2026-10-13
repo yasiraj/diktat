@@ -1,27 +1,36 @@
 import Foundation
 
 /// Local speech-to-text via whisper.cpp's `whisper-cli` subprocess.
-struct WhisperCLIEngine: SpeechEngine {
+public struct WhisperCLIEngine: SpeechEngine {
     var cliPath: String?
     var modelsDirectory: URL
     var tempDirectory: URL
     var threads: Int
 
+    /// Leaves two cores free for the rest of the Mac.
+    public static var defaultThreads: Int { max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }
+
     init(cliPath: String? = WhisperCLIEngine.locateCLI(),
          modelsDirectory: URL = AppPaths.support,
          tempDirectory: URL = FileManager.default.temporaryDirectory,
-         threads: Int = max(2, ProcessInfo.processInfo.activeProcessorCount - 2)) {
+         threads: Int = WhisperCLIEngine.defaultThreads) {
         self.cliPath = cliPath
         self.modelsDirectory = modelsDirectory
         self.tempDirectory = tempDirectory
         self.threads = threads
     }
 
+    /// The app's engine with a chosen thread count, for the benchmark.
+    public init(threads: Int) {
+        self.init(cliPath: Self.locateCLI(), modelsDirectory: AppPaths.support,
+                  tempDirectory: FileManager.default.temporaryDirectory, threads: threads)
+    }
+
     static func locateCLI() -> String? {
         ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"].first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    func transcribe(samples: [Float], language: String, prompt: String) async throws -> String {
+    public func transcribe(samples: [Float], language: String, prompt: String) async throws -> String {
         guard let cli = cliPath else { throw SpeechEngineError.cliNotFound }
         let modelURL = Transcriber.model(for: language, in: modelsDirectory)
         guard FileManager.default.fileExists(atPath: modelURL.path) else {
