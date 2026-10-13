@@ -7,6 +7,20 @@ effect, and the limits of the corpus. How to run it is in the README under Devel
 The corpus is **synthetic**: 86 macOS `say` clips (see [Limits](#limits)). The numbers show relative changes on this
 corpus. They are not a forecast of dictation accuracy with a real microphone.
 
+## Embedded engine vs whisper-cli
+
+Same corpus, same models, 6 threads, 2 runs each, back to back on an Apple M1 (2026-10-13). Models are prewarmed
+before timing in both, as the app does at launch. `embedded` is what the app uses; `cli` is the fallback.
+
+| Engine | WER all | WER en / no | Latency p50 / p90 | RTF p50 / p90 | Silence hallucinated | Whole run |
+|---|---|---|---|---|---|---|
+| `embedded` (whisper.cpp in-process, Metal) | 7.4% | 4.3% / 11.1% | **0.52 s / 0.71 s** | 0.145 / 0.356 | 1/6 | 100 s |
+| `cli` (whisper-cli per clip) | 7.7% | 4.5% / 11.4% | 0.91 s / 1.43 s | 0.271 / 0.745 | 1/6 | 171 s |
+
+The embedded engine is about 1.7x faster at the median and 2x at p90, with the same or slightly lower error rates.
+The gap is largest on long Norwegian clips (0.94 s vs 1.92 s p50). The tables below were measured with `cli`
+before the embedded engine existed.
+
 ## Results
 
 Engine `cli` (whisper-cli 1.9.5, `ggml-small-q5_1` for English, `nb-whisper-small` q5_0 for Norwegian), 6 threads,
