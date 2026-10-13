@@ -15,7 +15,19 @@ actor WhisperEmbeddedEngine: SpeechEngine {
          threads: Int32 = Int32(max(2, ProcessInfo.processInfo.activeProcessorCount - 2))) {
         self.modelsDirectory = modelsDirectory
         self.threads = threads
+        _ = Self.routeLibraryLogs
     }
+
+    /// whisper.cpp and ggml print ~90 lines to stderr per model load (and a harmless Core ML miss);
+    /// send them to the debug log instead. Set once, process-wide.
+    private static let routeLibraryLogs: Void = {
+        let callback: ggml_log_callback = { _, text, _ in
+            guard let text else { return }
+            Log.dictation.debug("\(String(cString: text).trimmingCharacters(in: .whitespacesAndNewlines), privacy: .public)")
+        }
+        whisper_log_set(callback, nil)
+        ggml_log_set(callback, nil)
+    }()
 
     deinit {
         for ctx in contexts.values { whisper_free(ctx) }
