@@ -233,7 +233,7 @@ final class PillController {
         overlays.forEach { $0.close() }
         overlays = []
         model.draggingBar = false
-        dlog("bar moved to \(slot.rawValue)")
+        Log.ui.info("bar moved to \(slot.rawValue, privacy: .public)")
         if model.barSlot != slot { model.barSlot = slot } else { reposition(animated: true) }
         // `barSlot` observer animates the move; make sure it lands on the screen where it was dropped.
         if let vf = screen?.visibleFrame {

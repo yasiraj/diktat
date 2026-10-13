@@ -63,7 +63,7 @@ final class DiktatModel: ObservableObject {
             do {
                 if launchAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch {
-                dlog("launch at login: \(error.localizedDescription)")
+                Log.app.error("launch at login: \(error.localizedDescription)")
                 launchAtLogin = SMAppService.mainApp.status == .enabled
             }
         }
@@ -144,7 +144,7 @@ final class DiktatModel: ObservableObject {
 
     func toggleLanguage() {
         language = language == "en" ? "no" : "en"
-        dlog("language chip → \(language)")
+        Log.ui.info("language chip → \(self.language, privacy: .public)")
     }
 
     // MARK: Dictionary
