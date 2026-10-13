@@ -54,12 +54,19 @@ enum Cleaner {
             return first
         }
 
-        guard var out = result?.trimmingCharacters(in: .whitespacesAndNewlines), !out.isEmpty else { return raw }
+        guard let result else { return raw }
+        return sanitize(result, raw: raw)
+    }
+
+    /// Strips wrapping quotes and rejects a rewrite that ballooned (the model probably "answered" instead).
+    static func sanitize(_ output: String, raw: String) -> String {
+        var out = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !out.isEmpty else { return raw }
         for q in ["«»", "\"\"", "“”"] where out.first == q.first && out.last == q.last && out.count > 1 {
             out = String(out.dropFirst().dropLast())
         }
-        // Sanity check: a rewrite shouldn't balloon — if it did, the model probably "answered" instead.
-        if out.count > raw.count * 2 + 40 { return raw }
+        out = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if out.isEmpty || out.count > raw.count * 2 + 40 { return raw }
         return out
     }
 }

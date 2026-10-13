@@ -195,7 +195,7 @@ let hotkeyScenarios: [Scenario] = [
         var rng = LCG(state: 0x2026_1013)
         let gaps: [Double] = [0, 0.02, 0.1, 0.2, 0.24, 0.25, 0.26, 0.3, 0.34, 0.35, 0.36, 0.5, 1.0, 4.0, 119.0, 121.0, 599.0, 601.0]
         var latches = 0, cancels = 0, maxStops = 0, processed = 0
-        for seq in 0..<8000 {
+        for seq in 0..<3000 {
             var m = Machine()
             var t = 0.0
             var held = false

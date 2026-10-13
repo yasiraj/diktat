@@ -84,10 +84,16 @@ enum RuleCleaner {
         s.last(where: { ".!?…".contains($0) })
     }
 
-    /// "12. mai" and "1. januar" are ordinals or dates, not sentence ends.
+    /// Abbreviations that are normally followed by more of the same sentence ("f.eks. brød", "kl. tolv").
+    private static let abbreviations: Set<String> = [
+        "f.eks", "bl.a", "dvs", "ca", "kl", "nr", "evt", "inkl", "e.g", "i.e", "vs", "mr", "mrs", "ms", "dr",
+    ]
+
+    /// "12. mai" and "1. januar" are ordinals or dates, and "kl." / "f.eks." are abbreviations: not sentence ends.
     private static func endsSentence(_ t: Tok) -> Bool {
         guard let end = sentenceEnd(t.trail) else { return false }
         if end == ".", !t.word.isEmpty, t.word.count <= 2, t.word.allSatisfy({ $0.isNumber }) { return false }
+        if t.trail == ".", abbreviations.contains(t.lower) { return false }
         return true
     }
 
@@ -272,8 +278,12 @@ enum RuleCleaner {
 
         // 2. Slot: a short replacement for the last word before the marker.
         //    "vi møtes på tirsdag nei jeg mener onsdag" -> "vi møtes på onsdag"
-        if wordsAfter.count <= 3, let k = wordsBefore.last,
+        if wordsAfter.count <= 3, var k = wordsBefore.last,
            !stopwords.contains(toks[k].lower), !stopwords.contains(first) {
+            // "ten dollars no wait twelve dollars": the replacement repeats the last word, so it replaces
+            // as many words as it has ("ten dollars"), not just the last one.
+            let n = wordsAfter.count
+            if n >= 2, wordsBefore.count >= n, toks[wordsAfter[n - 1]].lower == toks[k].lower { k = wordsBefore[wordsBefore.count - n] }
             var out = toks
             out.removeSubrange(k..<end)
             return out
@@ -301,7 +311,7 @@ enum RuleCleaner {
                 if english, let fixed = englishI(w) { w = fixed }
                 if !seenWord && midSentence {
                     if shouldLowercase(w, properNouns: properNouns) { w = lowerFirst(w) }
-                } else if atSentenceStart {
+                } else if atSentenceStart, !hasInnerCapital(w) {
                     w = upperFirst(w)
                 }
                 toks[idx].word = w
@@ -383,6 +393,11 @@ enum RuleCleaner {
         if toks[k].trail.hasSuffix("."), !toks[k].trail.hasSuffix("..") {
             toks[k].trail.removeLast()
         }
+    }
+
+    /// "iPhone", "eBay": a lowercase start followed by capitals is the spelling, not a missing capital.
+    private static func hasInnerCapital(_ w: String) -> Bool {
+        w.first?.isLowercase == true && w.dropFirst().contains(where: { $0.isUppercase })
     }
 
     private static func lowerFirst(_ w: String) -> String {

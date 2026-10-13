@@ -249,10 +249,14 @@ final class PillController {
     /// The slot whose ghost is closest to the pointer.
     private func nearestSlot(to mouse: NSPoint, on screen: NSScreen?) -> BarSlot {
         guard let vf = screen?.visibleFrame else { return model.barSlot }
-        return BarSlot.allCases.min { a, b in
+        return PillController.nearestSlot(to: mouse, in: vf)
+    }
+
+    static func nearestSlot(to mouse: NSPoint, in vf: NSRect) -> BarSlot {
+        BarSlot.allCases.min { a, b in
             let ra = SlotOverlayWindow.ghostRect(for: a, in: vf), rb = SlotOverlayWindow.ghostRect(for: b, in: vf)
             return hypot(ra.midX - mouse.x, ra.midY - mouse.y) < hypot(rb.midX - mouse.x, rb.midY - mouse.y)
-        } ?? model.barSlot
+        } ?? .bottom
     }
 }
 

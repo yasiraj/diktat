@@ -87,8 +87,33 @@ let portedCleanerCases: [CleanerCase] = [
 ]
 
 @Suite struct RuleCleanerTests {
-    @Test("ported cases", arguments: portedCleanerCases)
-    func ported(_ c: CleanerCase) {
+    private func check(_ c: CleanerCase) {
         #expect(RuleCleaner.clean(c.input, context: c.context) == c.expected)
+    }
+
+    @Test("ported cases", arguments: portedCleanerCases) func ported(_ c: CleanerCase) { check(c) }
+    @Test("fillers", arguments: fillerCases) func fillers(_ c: CleanerCase) { check(c) }
+    @Test("stutters and restarts", arguments: stutterCases) func stutters(_ c: CleanerCase) { check(c) }
+    @Test("self-corrections", arguments: correctionCases) func corrections(_ c: CleanerCase) { check(c) }
+    @Test("casing", arguments: casingCases) func casing(_ c: CleanerCase) { check(c) }
+    @Test("punctuation and spacing", arguments: punctuationCases) func punctuation(_ c: CleanerCase) { check(c) }
+    @Test("edge cases", arguments: edgeCases) func edges(_ c: CleanerCase) { check(c) }
+
+    @Test("cleaning twice changes nothing more",
+          arguments: portedCleanerCases + fillerCases + stutterCases + casingCases + punctuationCases)
+    func idempotentOnOutput(_ c: CleanerCase) {
+        let once = RuleCleaner.clean(c.input, context: c.context)
+        // Second pass with the output now before the cursor would change casing; compare with the same context.
+        #expect(RuleCleaner.clean(once, context: c.context) == once)
+    }
+
+    @Test func realisticDictationIsFast() {
+        var ctx = ScreenContext()
+        ctx.before = "Hei Anna, takk for sist."
+        let sample = "eh jeg tror vi møtes på tirsdag nei jeg mener onsdag klokka to, um, og så ringer jeg deg you know, ok"
+        let start = ContinuousClock.now
+        for _ in 0..<200 { _ = RuleCleaner.clean(sample, context: ctx) }
+        let perCall = (ContinuousClock.now - start) / 200
+        #expect(perCall < .milliseconds(50), "debug build, generous bound: \(perCall)")
     }
 }

@@ -65,12 +65,16 @@ final class DiktatModel: ObservableObject {
 
     /// Called ~20–40×/s with the mic RMS. Keeps a short scrolling history so the bars "travel".
     func push(rms: Float) {
-        let db = 20 * log10(max(rms, 0.000_01))
-        let norm = CGFloat(min(1, max(0, (db + 52) / 38)))
         var next = levels
         next.removeFirst()
-        next.append(max(0.08, norm))
+        next.append(max(0.08, Self.level(forRMS: rms)))
         levels = next
+    }
+
+    /// Mic RMS → 0…1 bar height (−52 dB … −14 dB).
+    nonisolated static func level(forRMS rms: Float) -> CGFloat {
+        let db = 20 * log10(max(rms, 0.000_01))
+        return CGFloat(min(1, max(0, (db + 52) / 38)))
     }
 
     func resetLevels() { levels = Array(repeating: 0.08, count: 5) }
@@ -79,32 +83,11 @@ final class DiktatModel: ObservableObject {
 
     func reloadHistory() { history = HistoryStore.standard.load() }
 
-    var totalWords: Int { history.reduce(0) { $0 + $1.words } }
-
-    var wordsPerMinute: Int {
-        let minutes = history.reduce(0) { $0 + $1.audioSec } / 60
-        return minutes > 0 ? Int(Double(totalWords) / minutes) : 0
-    }
-
-    /// Versus typing at 40 wpm, minus the time spent speaking and waiting.
-    var minutesSaved: Int {
-        let typing = Double(totalWords) / 40
-        let spent = history.reduce(0) { $0 + $1.audioSec + $1.totalSec } / 60
-        return max(0, Int(typing - spent))
-    }
-
-    var streakDays: Int {
-        let cal = Calendar.current
-        let days = Set(history.map { cal.startOfDay(for: $0.time) })
-        var day = cal.startOfDay(for: Date())
-        if !days.contains(day) { day = cal.date(byAdding: .day, value: -1, to: day)! }
-        var streak = 0
-        while days.contains(day) {
-            streak += 1
-            day = cal.date(byAdding: .day, value: -1, to: day)!
-        }
-        return streak
-    }
+    var totalWords: Int { stats.totalWords }
+    var wordsPerMinute: Int { stats.wordsPerMinute }
+    var minutesSaved: Int { stats.minutesSaved }
+    var streakDays: Int { stats.streakDays }
+    private var stats: HistoryStats { HistoryStats(entries: history) }
 
     /// The language chip on the hover bar: EN ↔ NO (Auto goes to EN).
     var languageCode: String { language == "no" ? "NO" : language == "en" ? "EN" : "AUTO" }
