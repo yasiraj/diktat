@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Push-to-talk vs double-tap hands-free (see HotkeyStateMachine).
     private var machine = HotkeyStateMachine()
     private var deadlineTimer: Timer?
+    private var inputWatcher: DefaultInputWatcher?
+    private var wakeWatch: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -34,7 +36,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recorder.onLevel = { [weak self] rms in
             DispatchQueue.main.async { self?.model.push(rms: rms) }
         }
+        recorder.onInterrupted = { [weak self] error in
+            MainActor.assumeIsolated {
+                if let message = DictationFailure.microphone(error.localizedDescription).notice { self?.notices.show(message) }
+                // Nothing more can be recorded: finish hands-free with what was captured instead of
+                // pretending to listen. (Push-to-talk ends when the key is released.)
+                if self?.dictation.state == .handsFree { self?.model.stopHandsFree?() }
+            }
+        }
+        // Headphones connected or a mic unplugged: the recorder must not keep using the old engine.
+        inputWatcher = DefaultInputWatcher { [weak recorder] in recorder?.inputDeviceChanged() }
         let model = self.model
+        // After sleep the audio hardware may be different and the model paged out.
+        wakeWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.recorder.inputDeviceChanged()
+                self?.warmUp(model.language)
+            }
+        }
         dictation = DictationController(DictationDependencies(
             recorder: recorder,
             engine: engine,
@@ -46,8 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Load the model for the current language now, and again whenever the language changes, so the next
         // dictation doesn't wait for a model load.
-        prewarm(model.language)
-        languageWatch = model.$language.dropFirst().removeDuplicates().sink { [weak self] in self?.prewarm($0) }
+        warmUp(model.language)
+        languageWatch = model.$language.dropFirst().removeDuplicates().sink { [weak self] in self?.warmUp($0) }
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { recorder.prepare() }
 
         DispatchQueue.global(qos: .utility).async { WhisperCLIEngine.removeStaleTempFiles() }
 
@@ -97,9 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Model loads take seconds, so they run off the main thread.
-    private func prewarm(_ language: String) {
+    private func warmUp(_ language: String) {
         let engine = self.engine
-        Task.detached(priority: .utility) { await engine.prewarm(language: language) }
+        Task.detached(priority: .utility) { await engine.warmUp(language: language) }
     }
 
     // MARK: Hold-to-talk & hands-free
@@ -155,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .state(let state):
             if state == .listening || state == .handsFree { pill.reposition() }
             model.handsFreeSince = state == .handsFree ? Date() : nil
+            if case .failed(let failure) = state { model.barFailure = failure.barLabel }
             model.pill = state.pill
             let active = state == .listening || state == .handsFree
             statusItem.button?.image = MenuBarGlyph.image(active: active)

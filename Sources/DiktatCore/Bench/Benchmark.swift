@@ -7,7 +7,7 @@ public enum Benchmark {
     static let usage = """
     usage: DiktatBench --corpus <dir> [--manifest <file>] [--engine cli] [--language en|no|all]
                        [--kinds normal,short,long,technical,filler,silence] [--prompt-file <file>]
-                       [--threads N] [--runs N] [--out <dir>]
+                       [--threads N] [--runs N] [--app-path <vocabulary.txt>] [--out <dir>]
 
       --corpus       directory the manifest's file paths are relative to
       --manifest     JSON lines (default: <corpus>/manifest.jsonl)
@@ -15,6 +15,7 @@ public enum Benchmark {
       --prompt-file  text passed to the engine as its initial prompt (default: none)
       --threads      whisper threads (default: the app's setting)
       --runs         timed runs per clip; latency pools all runs, accuracy uses the first (default: 1)
+      --app-path     score what the app would insert: corrector (with this dictionary) and rule cleanup
       --out          writes report.md and results.json into this directory
     """
 
@@ -54,6 +55,7 @@ public enum Benchmark {
         // As in the app, models are loaded before the first dictation, so latency is steady-state.
         for language in Set(clips.map(\.language)) { await engine.prewarm(language: language) }
 
+        let dictionary = try o.dictionary.map { Vocabulary.parseEntries(try String(contentsOf: $0, encoding: .utf8)) }
         var results: [ClipResult] = []
         for (n, clip) in clips.enumerated() {
             let samples = try WAVReader.read(corpus.appendingPathComponent(clip.file))
@@ -63,6 +65,9 @@ public enum Benchmark {
                 let text = try await engine.transcribe(samples: samples, language: clip.language, prompt: prompt)
                 seconds.append(Date().timeIntervalSince(start))
                 if pass == 0 { hypothesis = text }
+            }
+            if let dictionary {
+                hypothesis = RuleCleaner.clean(VocabularyCorrector.correct(hypothesis, entries: dictionary), context: ScreenContext())
             }
             let result = score(clip, hypothesis: hypothesis, audioSeconds: Double(samples.count) / 16_000, seconds: seconds)
             results.append(result)
@@ -75,6 +80,7 @@ public enum Benchmark {
             host: "\(ProcessInfo.processInfo.operatingSystemVersionString), \(ProcessInfo.processInfo.activeProcessorCount) cores",
             clips: results)
         print(markdown(report, includeClips: false))
+        for s in report.byLanguage { print("\(s.name): \(s.wer.errors) word errors of \(s.wer.ref)") }
         if let out = o.out {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             try markdown(report, includeClips: true).write(to: out.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
@@ -232,6 +238,7 @@ struct Options {
     var promptFile: URL?
     var threads: Int?
     var runs = 1
+    var dictionary: URL?
     var out: URL?
 
     static func parse(_ args: [String]) throws -> Options {
@@ -258,6 +265,7 @@ struct Options {
             case "--prompt-file": o.promptFile = URL(fileURLWithPath: try value())
             case "--threads": o.threads = try int(try value(), "--threads")
             case "--runs": o.runs = try int(try value(), "--runs")
+            case "--app-path": o.dictionary = URL(fileURLWithPath: try value())
             case "--out": o.out = URL(fileURLWithPath: try value(), isDirectory: true)
             default: throw BenchError.usage("unknown argument \(args[i])")
             }

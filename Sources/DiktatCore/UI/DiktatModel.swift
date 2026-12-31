@@ -30,6 +30,12 @@ final class DiktatModel: ObservableObject {
     }
     /// True while the bar is being dragged (hover tracking pauses).
     @Published var draggingBar = false
+    /// Where the bar sits on the current screen. Set by the PillController.
+    @Published var barPlacement: BarPlacement?
+    /// Flat against its edge, about to grow out at a new slot.
+    @Published var barCollapsed = false
+    /// Short reason shown on the bar when a dictation fails.
+    @Published var barFailure = "Not heard"
     @Published var vocabulary: [String] = []
     @Published var accessibilityOK = AXIsProcessTrusted()
     @Published var microphoneOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -100,10 +106,10 @@ final class DiktatModel: ObservableObject {
     // MARK: Dictionary
 
     func addWord(_ w: String) {
-        let word = w.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !word.isEmpty, !vocabulary.contains(word) else { return }
-        vocabulary.append(word)
-        Vocabulary.add(word)
+        let line = w.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        Vocabulary.add(line)  // may carry aliases: "GitHub: git up"
+        vocabulary = Vocabulary.words()
     }
 
     func removeWord(_ w: String) {

@@ -66,6 +66,12 @@ protocol AudioRecording: AnyObject {
     func startAsync(_ completion: @escaping (Error?) -> Void)
     /// Stops and returns the captured samples.
     func stop() -> [Float]
+    /// Stops when the audio won't be used.
+    func discard()
+}
+
+extension AudioRecording {
+    func discard() { _ = stop() }
 }
 
 extension Recorder: AudioRecording {}
@@ -91,7 +97,7 @@ struct DictationDependencies {
     var flashDuration: TimeInterval = 0.9
     /// Presses shorter than this, or quieter than `minLevel`, are discarded without transcribing.
     var minDuration: TimeInterval = 0.35
-    var minLevel: Float = 0.002
+    var minLevel: Float = 0.001  // the engines have their own gates; speech at -24 dB is about 0.0011
 }
 
 /// One dictation at a time: record → transcribe → clean → insert. Driven by the hotkey gestures
@@ -142,11 +148,24 @@ final class DictationController {
         return true
     }
 
-    func showListening() { set(.listening) }
+    func showListening() {
+        set(.listening)
+        warmUpEngine()
+    }
 
     func enterHandsFree() {
         Log.dictation.info("hands-free on")
         set(.handsFree)
+        warmUpEngine()
+    }
+
+    /// The user is about to talk for a few seconds: free time to get an idle model ready. Not done on the bare
+    /// key press, so a ⌃-shortcut or a stray tap doesn't page a few hundred MB back in.
+    private func warmUpEngine() {
+        guard micOn else { return }
+        let engine = deps.engine
+        let language = deps.settings().language
+        Task.detached(priority: .userInitiated) { await engine.warmUp(language: language) }
     }
 
     /// Esc, a ⌃-shortcut, a lone tap, or a password field → discard the recording.
@@ -154,7 +173,7 @@ final class DictationController {
         guard micOn else { if !state.isFailed { set(.idle) }; return }
         micOn = false
         Log.dictation.notice("cancelled")
-        _ = deps.recorder.stop()
+        deps.recorder.discard()
         if !state.isFailed { set(.idle) }
     }
 
@@ -163,8 +182,9 @@ final class DictationController {
         guard micOn else { onEvent(.finished); return }
         micOn = false
         let wasHandsFree = state == .handsFree
-        let samples = deps.recorder.stop()
+        // Measured before stop(), which can wait ~100 ms for the last audio.
         let held = deps.now().timeIntervalSince(pressedAt)
+        let samples = deps.recorder.stop()
         let level = Recorder.rms(samples)
         Log.dictation.notice("recording stopped held=\(String(format: "%.2f", held))s samples=\(samples.count) rms=\(String(format: "%.4f", level)) handsFree=\(wasHandsFree)")
         guard held > deps.minDuration, level > deps.minLevel else {
@@ -204,7 +224,8 @@ final class DictationController {
             guard !raw.isEmpty else { set(.idle); return }
             let asrTime = deps.now().timeIntervalSince(started)
             // Instant rule-based cleanup always; the on-device model is an optional (slow) extra pass.
-            var cleaned = RuleCleaner.clean(raw, context: ctx)
+            let corrected = VocabularyCorrector.correct(raw, entries: Vocabulary.entries(for: settings.vocabulary))
+            var cleaned = RuleCleaner.clean(corrected, context: ctx)
             if settings.aiCleanup, !cleaned.isEmpty { cleaned = await deps.aiClean(cleaned, ctx) }
             guard !cleaned.isEmpty else { set(.idle); return }
             let final = Inserter.fitToCursor(cleaned, context: ctx)

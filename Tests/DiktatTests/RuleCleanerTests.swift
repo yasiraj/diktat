@@ -32,7 +32,7 @@ let portedCleanerCases: [CleanerCase] = [
     CleanerCase("trailing filler turns into period", "vi drar hjem, øh.", expected: "Vi drar hjem."),
     CleanerCase("only fillers gives empty", "øh, ehm.", expected: ""),
     CleanerCase("EN fillers and 'you know' set off by commas",
-         "um, I think, uh, we should, you know, go now", expected: "I think, we should, go now"),
+         "um, I think, uh, we should, you know, go now", expected: "I think we should go now"),
     CleanerCase("'you know' without commas is kept", "you know what I mean", expected: "You know what I mean"),
     CleanerCase("'er' is an English filler in English", "so, er, the meeting is at three",
          expected: "So, the meeting is at three"),
@@ -52,9 +52,9 @@ let portedCleanerCases: [CleanerCase] = [
          before: "Vi har tenkt å", expected: "vi møtes på onsdag klokka to."),
     CleanerCase("EN anchored correction (spec example)", "send it to Tom no wait to Anna",
          expected: "Send it to Anna"),
-    CleanerCase("strong marker with nothing after", "send it to Tom no wait", expected: "Send it to Tom"),
+    CleanerCase("strong marker with nothing after is kept", "send it to Tom no wait", expected: "Send it to Tom no wait"),
     CleanerCase("short slot replacement", "ring Tom nei jeg mener Anna", expected: "Ring Anna"),
-    CleanerCase("strong marker at start with no partner", "nei jeg mener vi drar i morgen", expected: "Vi drar i morgen"),
+    CleanerCase("strong marker at start with no partner is kept", "nei jeg mener vi drar i morgen", expected: "Nei jeg mener vi drar i morgen"),
     CleanerCase("EN anchor from earlier in sentence", "the food was good no wait the drinks were great",
          expected: "The drinks were great"),
     CleanerCase("weak marker as correction", "vi møtes på tirsdag, jeg mener onsdag", expected: "Vi møtes på onsdag"),
@@ -83,7 +83,7 @@ let portedCleanerCases: [CleanerCase] = [
     // Edge cases
     CleanerCase("empty string", "", expected: ""),
     CleanerCase("whitespace only", "   ", expected: ""),
-    CleanerCase("correction marker with nothing else", "nei jeg mener", expected: ""),
+    CleanerCase("correction marker with nothing else is kept", "nei jeg mener", expected: "Nei jeg mener"),
 ]
 
 @Suite struct RuleCleanerTests {
@@ -98,9 +98,10 @@ let portedCleanerCases: [CleanerCase] = [
     @Test("casing", arguments: casingCases) func casing(_ c: CleanerCase) { check(c) }
     @Test("punctuation and spacing", arguments: punctuationCases) func punctuation(_ c: CleanerCase) { check(c) }
     @Test("edge cases", arguments: edgeCases) func edges(_ c: CleanerCase) { check(c) }
+    @Test("meaning is never changed", arguments: safetyCases) func safety(_ c: CleanerCase) { check(c) }
 
     @Test("cleaning twice changes nothing more",
-          arguments: portedCleanerCases + fillerCases + stutterCases + casingCases + punctuationCases)
+          arguments: portedCleanerCases + fillerCases + stutterCases + casingCases + punctuationCases + safetyCases)
     func idempotentOnOutput(_ c: CleanerCase) {
         let once = RuleCleaner.clean(c.input, context: c.context)
         // Second pass with the output now before the cursor would change casing; compare with the same context.

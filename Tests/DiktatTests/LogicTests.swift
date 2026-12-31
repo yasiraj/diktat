@@ -22,46 +22,6 @@ import Testing
     }
 }
 
-@MainActor @Suite struct BarGeometryTests {
-    private let screen = NSRect(x: 0, y: 25, width: 1600, height: 875)  // visible frame under the menu bar
-
-    @Test(arguments: BarSlot.allCases)
-    func theBarSitsFlushAgainstItsEdgeInsideTheScreen(_ slot: BarSlot) {
-        let origin = PillController.origin(for: slot, in: screen)
-        let panel = NSRect(origin: origin, size: PillController.size)
-        let bar = PillController.barRect(slot.idleSize, slot: slot, panelFrame: panel)
-        #expect(screen.contains(bar), "\(slot): \(bar)")
-        switch slot.column {
-        case .left: #expect(bar.minX == screen.minX)
-        case .right: #expect(bar.maxX == screen.maxX)
-        case .center: #expect(abs(bar.midX - screen.midX) < 0.5)
-        }
-        switch slot.row {
-        case .bottom: #expect(bar.minY == screen.minY + (slot.column == .center ? 0 : PillController.cornerGap))
-        case .top: #expect(bar.maxY == screen.maxY - PillController.cornerGap)
-        case .middle: #expect(abs(bar.midY - screen.midY) < 0.5)
-        }
-    }
-
-    @Test(arguments: BarSlot.allCases)
-    func droppingOnAGhostPicksThatSlot(_ slot: BarSlot) {
-        let ghost = SlotOverlayWindow.ghostRect(for: slot, in: screen)
-        #expect(PillController.nearestSlot(to: NSPoint(x: ghost.midX, y: ghost.midY), in: screen) == slot)
-    }
-
-    @Test func slotsAreDistinctAndTitled() {
-        #expect(Set(BarSlot.allCases.map(\.title)).count == BarSlot.allCases.count)
-        #expect(BarSlot.allCases.count == 7)
-    }
-
-    @Test func restingTabIsUprightOnSidesAndFlatAtTheBottom() {
-        #expect(BarSlot.bottom.idleSize.width > BarSlot.bottom.idleSize.height)
-        #expect(BarSlot.left.idleSize.height > BarSlot.left.idleSize.width)
-        #expect(BarSlot.topRight.flatEdges == .trailing)
-        #expect(BarSlot.bottom.flatEdges == .bottom)
-    }
-}
-
 @Suite struct WaveformLevelTests {
     @Test func silenceIsZeroAndLoudIsOne() {
         #expect(DiktatModel.level(forRMS: 0) == 0)

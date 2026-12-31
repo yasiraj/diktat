@@ -9,6 +9,14 @@ public enum DiktatApp {
             exit(0)
         }
 
+        #if DEBUG
+        // `Diktat --render-bar <dir>` draws the floating bar offscreen for design review, then exits.
+        if arguments.count == 3, arguments[1] == "--render-bar" {
+            MainActor.assumeIsolated { BarRenderer.render(into: URL(fileURLWithPath: arguments[2], isDirectory: true)) }
+            exit(0)
+        }
+        #endif
+
         MainActor.assumeIsolated {
             let app = NSApplication.shared
             let delegate = AppDelegate()

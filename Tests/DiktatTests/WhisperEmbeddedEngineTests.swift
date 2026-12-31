@@ -77,6 +77,53 @@ private func speech(_ text: String, in dir: URL) throws -> [Float] {
         }
     }
 
+    @Test(.enabled(if: multilingualInstalled))
+    func warmUpRunsOnlyWhenTheModelHasBeenIdle() async throws {
+        try await withTempDir { tmp in
+            let samples = try speech("Hello, this is a test of the dictation app.", in: tmp)
+            let time = TestClock()
+            let engine = WhisperEmbeddedEngine(modelsDirectory: AppPaths.support, threads: 2, now: { time.now })
+            await engine.warmUp(language: "en")          // loads, then runs the pass
+            await engine.warmUp(language: "en")          // just used
+            var passes = await engine.warmUpCount
+            #expect(passes == 1)
+            time.advance(.seconds(91))
+            _ = try await engine.transcribe(samples: samples, language: "en", prompt: "")
+            await engine.warmUp(language: "en")          // a dictation counts as use
+            passes = await engine.warmUpCount
+            #expect(passes == 1)
+            time.advance(.seconds(91))
+            await engine.warmUp(language: "en")
+            passes = await engine.warmUpCount
+            #expect(passes == 2)
+            // The throwaway pass leaves nothing behind.
+            let text = try await engine.transcribe(samples: samples, language: "en", prompt: "")
+            #expect(text.lowercased().contains("dictation"))
+            let loads = await engine.loadCount
+            #expect(loads == 1)
+        }
+    }
+
+    @Test(.enabled(if: multilingualInstalled && norwegianInstalled))
+    func unloadKeepsOnlyWhatTheLanguageNeeds() async {
+        let engine = WhisperEmbeddedEngine(modelsDirectory: AppPaths.support, threads: 2)
+        await engine.prewarm(language: "en")
+        await engine.prewarm(language: "no")
+        await engine.unload(keeping: "no")
+        #expect(await engine.loadedModels == [Transcriber.norwegianModelName])
+        await engine.unload(keeping: nil)
+        #expect(await engine.loadedModels.isEmpty)
+    }
+
+    @Test func warmUpWithoutAModelDoesNothing() async throws {
+        try await withTempDir { tmp in
+            let engine = WhisperEmbeddedEngine(modelsDirectory: tmp, threads: 2)
+            await engine.warmUp(language: "en")
+            let passes = await engine.warmUpCount
+            #expect(passes == 0)
+        }
+    }
+
     @Test(.enabled(if: multilingualInstalled && norwegianInstalled))
     func norwegianAndMultilingualModelsAreCachedSeparately() async throws {
         try await withTempDir { tmp in
@@ -89,6 +136,13 @@ private func speech(_ text: String, in dir: URL) throws -> [Float] {
             #expect(loads == 2)
         }
     }
+}
+
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    var now: ContinuousClock.Instant { lock.withLock { instant } }
+    func advance(_ duration: Duration) { lock.withLock { instant += duration } }
 }
 
 /// Stands in for a real engine so the fallback rules can be tested without a model.

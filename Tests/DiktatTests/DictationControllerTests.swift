@@ -19,6 +19,10 @@ final class FakeEngine: SpeechEngine, @unchecked Sendable {
         return try result.get()
     }
     func prewarm(language: String) async {}
+    private(set) var warmUps: [String] = []
+    private let warmLock = NSLock()
+    var warmUpCalls: [String] { warmLock.withLock { warmUps } }
+    func warmUp(language: String) async { warmLock.withLock { warmUps.append(language) } }
 }
 
 final class FakeContext: ContextProviding {
@@ -296,6 +300,18 @@ final class Session {
         s.controller.stop()
         await s.controller.pipeline?.value
         #expect(s.states == [.handsFree, .processing, .inserted])
+    }
+
+    @Test(arguments: [false, true])
+    func theEngineIsWarmedOnceTheHoldIsConfirmed(_ handsFree: Bool) async throws {
+        let s = Session()
+        s.settings.language = "no"
+        s.controller.begin()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(s.engine.warmUpCalls.isEmpty)  // a ⌃-shortcut must not page the model in
+        if handsFree { s.controller.enterHandsFree() } else { s.controller.showListening() }
+        for _ in 0..<100 where s.engine.warmUpCalls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(s.engine.warmUpCalls == ["no"])
     }
 
     @Test func stateMapsToThePillStates() {
